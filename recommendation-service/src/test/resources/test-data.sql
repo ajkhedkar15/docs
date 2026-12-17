@@ -12,6 +12,11 @@ CREATE TABLE aur_map_app.legal_entity_master (le_code bigint PRIMARY KEY, le_nam
 CREATE TABLE aur_map_app.est_legal_entity_mapping (
     id uuid PRIMARY KEY, est_id bigint NOT NULL, le_code bigint NOT NULL, evidence jsonb,
     active_flag boolean NOT NULL DEFAULT true, transformation_id varchar(36) NOT NULL, created_at timestamptz NOT NULL);
+-- Models tab of the workbook.
+CREATE TABLE aur_map_app.model_master (model_id varchar(255) PRIMARY KEY, model_name varchar(200), is_active boolean);
+CREATE TABLE aur_map_app.est_model_mapping (
+    id uuid PRIMARY KEY, business_function_id varchar(255) NOT NULL, model_id varchar(255) NOT NULL, evidence jsonb,
+    active_flag boolean NOT NULL DEFAULT true, transformation_id varchar(36), created_at timestamptz NOT NULL DEFAULT now());
 -- Application tab of the workbook.
 CREATE TABLE aur_map_app.application_master (app_code varchar(100) PRIMARY KEY, app_name varchar(200), is_active boolean);
 CREATE TABLE aur_map_app.est_application_mapping (
@@ -68,9 +73,9 @@ CREATE TABLE IF NOT EXISTS aur_map_app.ae_attribute_recommendation (
 );
 CREATE INDEX IF NOT EXISTS ix_ae_attr_recommendation_ae ON aur_map_app.ae_attribute_recommendation (ae_id, status);
 -- The five rules from mAP_Attribute_Master_and_Recommendation_Reference_v2.
--- Legal Entity and Application follow the workbook (mapping table spec, reasons and evidence JSON).
--- EST_APPLICATION_MAPPING keys on business_function_id, the L4 EST Business Function ID, which is the EST id.
--- TODO: Model, Third Party and Risk are placeholders until their mapping specs are shared:
+-- Legal Entity, Application and Model follow the workbook (mapping table spec, reasons and evidence JSON).
+-- EST_APPLICATION_MAPPING and EST_MODEL_MAPPING key on business_function_id, the L4 EST Business Function ID, which is the EST id.
+-- TODO: Third Party and Risk are placeholders until their mapping specs are shared:
 -- table and column names, reason texts and the evidence keys in their detailed templates.
 --
 -- Placeholders in detailed_reason_template: any top-level key of the evidence JSON ({employeeCount}),
@@ -98,11 +103,11 @@ VALUES
  'This Application is recommended because its Business SME and/or Authorizing SVP belongs to an EST Business Function associated with this Auditable Entity.',
  true),
 ('EST_MODEL_OWNER_MAPPING', 'EST', 'MODEL',
- 'aur_map_app.est_model_mapping', 'est_id', 'model_id', 'evidence', 'active_flag',
- 'aur_map_app.model_master', 'model_id', 'model_name', 'is_active',
- 'EST -> Model Owner -> Model',
+ 'aur_map_app.est_model_mapping', 'business_function_id', 'model_id', 'evidence', 'active_flag',
+ 'aur_map_app.model_master', 'model_id', 'model_name', 'is_active',                -- TODO: check model_name
+ 'EST -> Employee -> Model',
  'This Model is recommended because it is associated with an EST currently tagged to this Auditable Entity.',
- 'This Model is recommended because its {roles} belongs to an EST associated with this Auditable Entity.',
+ 'This Model is recommended because {ownerCount} of its registered Model Owners belong to an Enterprise Service Taxonomy (EST) business function associated with this Auditable Entity.',
  true),
 ('EST_THIRD_PARTY_MAPPING', 'EST', 'THIRD_PARTY',
  'aur_map_app.est_third_party_mapping', 'est_id', 'third_party_id', 'evidence', 'active_flag',
@@ -145,6 +150,10 @@ INSERT INTO aur_map_app.application_master VALUES ('APP123', 'Custody Processing
 INSERT INTO aur_map_app.est_application_mapping (id, business_function_id, app_code, evidence) VALUES
     (gen_random_uuid(), 10001, 'APP123', '{"ruleCode":"EST_APPLICATION_OWNER_MAPPING","estId":"10001","applicationCode":"APP123","relationshipCount":2,"relationships":[{"role":"BUSINESS_SME","employeeId":"EMP101","businessFunctionId":"10001"},{"role":"AUTHORIZING_SVP","employeeId":"EMP102","businessFunctionId":"10001"}],"source":"snow_aiw_applications_g_excel"}');
 
--- Only the Legal Entity and Application tables exist in this test database.
+INSERT INTO aur_map_app.model_master VALUES ('MOD123', 'Collateral Valuation Model', true);
+INSERT INTO aur_map_app.est_model_mapping (id, business_function_id, model_id, evidence) VALUES
+    (gen_random_uuid(), '10001', 'MOD123', '{"ruleCode":"EST_MODEL_OWNER_MAPPING","estId":"10001","modelId":"MOD123","ownerCount":2,"owners":[{"employeeId":"EMP101"},{"employeeId":"EMP102"}],"source":"rmg_model_inventory_g"}');
+
+-- Only the Legal Entity, Application and Model tables exist in this test database.
 UPDATE aur_map_app.recommendation_rule_config SET enabled = false
-WHERE rule_code NOT IN ('EST_LE_EMPLOYEE_MAPPING', 'EST_APPLICATION_OWNER_MAPPING');
+WHERE rule_code NOT IN ('EST_LE_EMPLOYEE_MAPPING', 'EST_APPLICATION_OWNER_MAPPING', 'EST_MODEL_OWNER_MAPPING');

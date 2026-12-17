@@ -55,7 +55,11 @@ class RecommendationApiIT {
         generate(PREVIEW)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.mode").value("PREVIEW"))
-                .andExpect(jsonPath("$.totalCount").value(4))
+                .andExpect(jsonPath("$.totalCount").value(5))
+                // Model: varchar business_function_id, detailed text from ownerCount
+                .andExpect(jsonPath("$.recommendations.MODEL[0].reason.text").value(
+                        "This Model is recommended because 2 of its registered Model Owners belong to an Enterprise "
+                                + "Service Taxonomy (EST) business function associated with this Auditable Entity."))
                 .andExpect(jsonPath("$.recommendations.LEGAL_ENTITY[*].id").value(contains("2001", "2002", "2005")))
                 // Application: keyed on business_function_id (the EST id), with role evidence
                 .andExpect(jsonPath("$.recommendations.APPLICATION[0].id").value("APP123"))
@@ -103,7 +107,7 @@ class RecommendationApiIT {
         generate(PERSIST) // a second run changes nothing
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.mode").value("PERSIST"))
-                .andExpect(jsonPath("$.totalCount").value(3))
+                .andExpect(jsonPath("$.totalCount").value(4))
                 .andExpect(jsonPath("$.recommendations.APPLICATION[*].id").value(contains("APP123")))
                 .andExpect(jsonPath("$.recommendations.LEGAL_ENTITY[*].id").value(contains("2001", "2005")))
                 .andExpect(jsonPath("$.recommendations.LEGAL_ENTITY[*].status").value(contains("PENDING", "PENDING")))

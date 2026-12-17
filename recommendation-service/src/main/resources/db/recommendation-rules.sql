@@ -1,7 +1,7 @@
 -- The five rules from mAP_Attribute_Master_and_Recommendation_Reference_v2.
--- Legal Entity and Application follow the workbook (mapping table spec, reasons and evidence JSON).
--- EST_APPLICATION_MAPPING keys on business_function_id, the L4 EST Business Function ID, which is the EST id.
--- TODO: Model, Third Party and Risk are placeholders until their mapping specs are shared:
+-- Legal Entity, Application and Model follow the workbook (mapping table spec, reasons and evidence JSON).
+-- EST_APPLICATION_MAPPING and EST_MODEL_MAPPING key on business_function_id, the L4 EST Business Function ID, which is the EST id.
+-- TODO: Third Party and Risk are placeholders until their mapping specs are shared:
 -- table and column names, reason texts and the evidence keys in their detailed templates.
 --
 -- Placeholders in detailed_reason_template: any top-level key of the evidence JSON ({employeeCount}),
@@ -29,11 +29,11 @@ VALUES
  'This Application is recommended because its Business SME and/or Authorizing SVP belongs to an EST Business Function associated with this Auditable Entity.',
  true),
 ('EST_MODEL_OWNER_MAPPING', 'EST', 'MODEL',
- 'aur_map_app.est_model_mapping', 'est_id', 'model_id', 'evidence', 'active_flag',
- 'aur_map_app.model_master', 'model_id', 'model_name', 'is_active',
- 'EST -> Model Owner -> Model',
+ 'aur_map_app.est_model_mapping', 'business_function_id', 'model_id', 'evidence', 'active_flag',
+ 'aur_map_app.model_master', 'model_id', 'model_name', 'is_active',                -- TODO: check model_name
+ 'EST -> Employee -> Model',
  'This Model is recommended because it is associated with an EST currently tagged to this Auditable Entity.',
- 'This Model is recommended because its {roles} belongs to an EST associated with this Auditable Entity.',
+ 'This Model is recommended because {ownerCount} of its registered Model Owners belong to an Enterprise Service Taxonomy (EST) business function associated with this Auditable Entity.',
  true),
 ('EST_THIRD_PARTY_MAPPING', 'EST', 'THIRD_PARTY',
  'aur_map_app.est_third_party_mapping', 'est_id', 'third_party_id', 'evidence', 'active_flag',
