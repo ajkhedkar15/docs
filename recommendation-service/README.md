@@ -60,7 +60,7 @@ The response returns that evidence with the reason:
 | `EST_LE_EMPLOYEE_MAPPING` | EST -> LEGAL_ENTITY | `est_legal_entity_mapping` (`est_id`, `le_code`) | From the workbook |
 | `EST_APPLICATION_OWNER_MAPPING` | EST -> APPLICATION | `est_application_mapping` (`business_function_id`, `app_code`) | From the workbook |
 | `EST_MODEL_OWNER_MAPPING` | EST -> MODEL | `est_model_mapping` (`business_function_id`, `model_id`) | From the workbook |
-| `EST_THIRD_PARTY_MAPPING` | EST -> THIRD_PARTY | `est_third_party_mapping` | Placeholder |
+| `EST_TPRM_ENGAGEMENT_MANAGER` | EST -> THIRD_PARTY | `est_third_party_mapping` (`business_function_id`, `engagement_id`) | From the workbook |
 | `RISK_UNIT_RISK_MAPPING` | RISK_UNIT -> RISK | `risk_unit_risk_mapping` | Placeholder |
 
 Adding a rule, or changing a mapping table, is one row in `recommendation_rule_config`. Table and column
@@ -70,11 +70,11 @@ The driver column is compared as text, so `bigint` (`est_id`) and text ids both 
 ## Before running it
 
 - **Check the guesses:** the master name columns (`legal_entity_master.le_name`,
-  `application_master.app_name`, `model_master.model_name`), and that `business_function_id` in the
-  Application and Model mappings holds the same value as the EST id tagged on the AE.
+  `application_master.app_name`, `model_master.model_name`, and the Third Party master keyed on `engagement_id` with
+  `third_party_name`), and that `business_function_id` in the Application, Model and Third Party mappings holds the same value as the EST id tagged on the AE.
 - **`ae_attribute_recommendation`:** `recommendation-schema.sql` has the shape the service expects. Line it
   up with the existing table (column names, unique key on `ae_id, attr_type, attr_id`).
-- **Third Party, Risk:** fill in their rows once their workbook tabs are final.
+- **Risk:** fill in its row once its workbook tab is final.
 - **Mapping tables are large?** The driver column is compared as text, so for a `bigint` driver add an index
   on `(est_id::text)` (or `(business_function_id::text)`) if the plan shows a sequential scan.
 

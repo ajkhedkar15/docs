@@ -73,9 +73,9 @@ CREATE TABLE IF NOT EXISTS aur_map_app.ae_attribute_recommendation (
 );
 CREATE INDEX IF NOT EXISTS ix_ae_attr_recommendation_ae ON aur_map_app.ae_attribute_recommendation (ae_id, status);
 -- The five rules from mAP_Attribute_Master_and_Recommendation_Reference_v2.
--- Legal Entity, Application and Model follow the workbook (mapping table spec, reasons and evidence JSON).
--- EST_APPLICATION_MAPPING and EST_MODEL_MAPPING key on business_function_id, the L4 EST Business Function ID, which is the EST id.
--- TODO: Third Party and Risk are placeholders until their mapping specs are shared:
+-- Legal Entity, Application, Model and Third Party follow the workbook (mapping table spec, reasons and evidence JSON).
+-- The Application, Model and Third Party mappings key on business_function_id, the L4 EST Business Function ID, which is the EST id.
+-- TODO: Risk is a placeholder until their mapping specs are shared:
 -- table and column names, reason texts and the evidence keys in their detailed templates.
 --
 -- Placeholders in detailed_reason_template: any top-level key of the evidence JSON ({employeeCount}),
@@ -109,12 +109,12 @@ VALUES
  'This Model is recommended because it is associated with an EST currently tagged to this Auditable Entity.',
  'This Model is recommended because {ownerCount} of its registered Model Owners belong to an Enterprise Service Taxonomy (EST) business function associated with this Auditable Entity.',
  true),
-('EST_THIRD_PARTY_MAPPING', 'EST', 'THIRD_PARTY',
- 'aur_map_app.est_third_party_mapping', 'est_id', 'third_party_id', 'evidence', 'active_flag',
- 'aur_map_app.third_party_master', 'third_party_id', 'third_party_name', 'is_active',
- 'EST -> Engagement Owner -> Third Party',
+('EST_TPRM_ENGAGEMENT_MANAGER', 'EST', 'THIRD_PARTY',
+ 'aur_map_app.est_third_party_mapping', 'business_function_id', 'engagement_id', 'evidence', 'active_flag',
+ 'aur_map_app.third_party_master', 'engagement_id', 'third_party_name', 'is_active', -- TODO: check master and name column
+ 'EST -> Employee -> Engagement Manager -> Third Party',
  'This Third Party is recommended because it is associated with an EST currently tagged to this Auditable Entity.',
- 'This Third Party is recommended because its {roles} belongs to an EST associated with this Auditable Entity.',
+ 'This Third Party is recommended because its Engagement Manager belongs to an EST business function associated with this Auditable Entity.',
  true),
 ('RISK_UNIT_RISK_MAPPING', 'RISK_UNIT', 'RISK',
  'aur_map_app.risk_unit_risk_mapping', 'risk_unit_id', 'risk_id', 'evidence', 'active_flag',
