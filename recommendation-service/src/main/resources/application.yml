@@ -1,0 +1,24 @@
+spring:
+  application:
+    name: aur-map-recommendation-svc
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/map}
+    username: ${DB_USERNAME:}
+    password: ${DB_PASSWORD:}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none
+  mvc:
+    problemdetails:
+      enabled: true
+  cloud:
+    aws:
+      sqs:
+        enabled: ${SQS_ENABLED:false}
+
+map:
+  recommendation:
+    sqs:
+      enabled: ${SQS_ENABLED:false}
+      queue: ${RECOMMENDATION_QUEUE:map-recommendation-requests}

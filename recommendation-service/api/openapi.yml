@@ -1,0 +1,336 @@
+openapi: 3.0.3
+info:
+  title: myAuditPlan (mAP) Recommendation Service API
+  version: 1.0.0
+  description: |
+    Recommends attributes for an Auditable Entity (AE) from the relationships the Transformation Service
+    prepares (EST -> Legal Entity, EST -> Application, EST -> Model, EST -> Third Party, Risk Unit -> Risk).
+
+    One configuration-driven engine runs every rule. A rule is a row in `recommendation_rule_config`:
+    the mapping table that links a driver type to a target type, and the target's master table.
+
+    | Mode | Endpoint | What it does |
+    |---|---|---|
+    | PREVIEW | `POST /api/v1/recommendations/generate` | Uses the attributes in the request (unsaved selections). No database changes. |
+    | PERSIST | `POST /api/v1/recommendations/generate` | Uses the AE's committed tags, saves the result, returns what is stored. Also triggered through SQS. |
+    | STORED | `GET /api/v1/recommendations/aes/{aeId}` | Reads what the last PERSIST saved, without generating. |
+
+    **Reasons.** When the mapping row has evidence JSON and the rule's detailed text can be filled from it,
+    the reason is DETAILED; otherwise it is the rule's GENERIC text. The evidence is returned with it.
+
+    **Stored lifecycle (PERSIST).** New: PENDING. Still eligible and PENDING: reason and evidence refreshed.
+    REJECTED or ACCEPTED: kept as decided. PENDING but no longer eligible, or now tagged: SUPERSEDED.
+    Only PENDING recommendations are returned.
+servers:
+  - url: http://localhost:8080
+security:
+  - devUserHeader: []
+tags:
+  - name: Recommendations
+    description: Generate and read attribute recommendations for an AE
+paths:
+  /api/v1/recommendations/generate:
+    post:
+      tags: [Recommendations]
+      operationId: generateRecommendations
+      summary: Generate recommendations for one AE (PREVIEW or PERSIST)
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecommendationRequest'
+            examples:
+              preview:
+                summary: PREVIEW with the AE's current selections
+                value:
+                  aeId: AE1001
+                  aeInternalId: INT1001
+                  mode: PREVIEW
+                  attributes:
+                    EST:
+                      - id: '10001'
+                        name: Custody Operations
+                      - id: '10002'
+                        name: Fund Accounting
+                    LEGAL_ENTITY:
+                      - id: '2004'
+                        name: Legal Entity D
+              persist:
+                summary: PERSIST from the committed tags
+                value:
+                  aeId: AE1001
+                  aeInternalId: INT1001
+                  mode: PERSIST
+      responses:
+        '200':
+          description: The recommendations. PREVIEW items have no status; PERSIST returns the stored PENDING ones.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecommendationResponse'
+              examples:
+                preview:
+                  $ref: '#/components/examples/PreviewResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/AeNotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/v1/recommendations/aes/{aeId}:
+    get:
+      tags: [Recommendations]
+      operationId: getStoredRecommendations
+      summary: Read an AE's stored recommendations (STORED), without generating
+      parameters:
+        - name: aeId
+          in: path
+          required: true
+          schema:
+            type: string
+          example: AE1001
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The AE's PENDING recommendations. Empty when nothing is stored yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecommendationResponse'
+              example:
+                aeId: AE1001
+                aeInternalId: INT1001
+                mode: STORED
+                totalCount: 1
+                recommendations:
+                  LEGAL_ENTITY:
+                    - id: '2001'
+                      name: Legal Entity A
+                      status: PENDING
+                      reason:
+                        text: This Legal Entity is recommended because it is associated with an EST currently tagged to this Auditable Entity.
+                        reasonType: GENERIC
+                        ruleCode: EST_LE_EMPLOYEE_MAPPING
+                        relationshipPath: EST -> Employee -> Legal Entity
+                        evidence:
+                          estId: '10001'
+        '404':
+          $ref: '#/components/responses/AeNotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+components:
+  securitySchemes:
+    devUserHeader:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: Temporary, until JWT. Recorded as created_by / modified_by on PERSIST.
+  parameters:
+    CorrelationId:
+      name: X-Correlation-ID
+      in: header
+      required: false
+      description: Passed through for tracing across the API, SQS and this service.
+      schema:
+        type: string
+      example: corr-12345
+  responses:
+    BadRequest:
+      description: Invalid request, for example a missing aeId or mode, an unknown attribute type, PREVIEW without attributes, or mode STORED on generate.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            type: about:blank
+            title: Bad Request
+            status: 400
+            detail: 'Unknown attribute type: LEGAL_ENTITIES'
+            instance: /api/v1/recommendations/generate
+    AeNotFound:
+      description: The AE doesn't exist (PERSIST and STORED).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            type: about:blank
+            title: Not Found
+            status: 404
+            detail: 'AE not found: AE9999'
+            instance: /api/v1/recommendations/generate
+    ServerError:
+      description: Unexpected error, or a recommendation rule is misconfigured.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example:
+            type: about:blank
+            title: Internal Server Error
+            status: 500
+            detail: Recommendation rules are misconfigured
+            instance: /api/v1/recommendations/generate
+  examples:
+    PreviewResponse:
+      summary: Two ESTs map to Legal Entity A; one mapping has no evidence
+      value:
+        aeId: AE1001
+        aeInternalId: INT1001
+        mode: PREVIEW
+        totalCount: 2
+        recommendations:
+          LEGAL_ENTITY:
+            - id: '2001'
+              name: Legal Entity A
+              reason:
+                text: This Legal Entity is recommended because 5 active employees belonging to an EST business function associated with this Auditable Entity are registered under this Legal Entity.
+                reasonType: DETAILED
+                ruleCode: EST_LE_EMPLOYEE_MAPPING
+                relationshipPath: EST -> Employee -> Legal Entity
+                evidence:
+                  estIds: ['10001', '10002']
+                  ruleCode: EST_LE_EMPLOYEE_MAPPING
+                  legalEntityCode: '2001'
+                  employeeCount: 5
+                  employees:
+                    - employeeId: EMP101
+                      serviceId: '5001'
+                      businessFunctionId: '10001'
+                      legalEntityCode: '2001'
+                  source: archer_or_employee_mapping_g
+                  sourceAsOfDate: '2026-12-01'
+            - id: '2005'
+              name: Legal Entity E
+              reason:
+                text: This Legal Entity is recommended because it is associated with an EST currently tagged to this Auditable Entity.
+                reasonType: GENERIC
+                ruleCode: EST_LE_EMPLOYEE_MAPPING
+                relationshipPath: EST -> Employee -> Legal Entity
+                evidence:
+                  estId: '10002'
+  schemas:
+    AttributeTypeCode:
+      type: string
+      description: |
+        Attribute type as this service names it. RISK_UNIT is the main API's archerRiskUnit; the others
+        are the main API's keys in upper snake case (legalEntity = LEGAL_ENTITY).
+      enum: [EST, RISK, LEGAL_ENTITY, REGULATION, THIRD_PARTY, APPLICATION, MODEL, RISK_UNIT, COST_CENTER, LOCATION, PRODUCT]
+    ExecutionMode:
+      type: string
+      enum: [PREVIEW, PERSIST, STORED]
+      description: generate accepts PREVIEW and PERSIST. STORED is what the GET endpoint returns.
+    AttributeRef:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+          example: '10001'
+        name:
+          type: string
+          example: Custody Operations
+    RecommendationRequest:
+      type: object
+      required: [aeId, mode]
+      properties:
+        aeId:
+          type: string
+          example: AE1001
+        aeInternalId:
+          type: string
+          example: INT1001
+        mode:
+          $ref: '#/components/schemas/ExecutionMode'
+        attributes:
+          type: object
+          description: |
+            The AE's current selections by attribute type. Keys are AttributeTypeCode values
+            (an unknown key is a 400). Required for PREVIEW. Ignored for PERSIST, which reads the AE's
+            committed tags.
+          example:
+            EST:
+              - id: '10001'
+                name: Custody Operations
+          additionalProperties:
+            type: array
+            items:
+              $ref: '#/components/schemas/AttributeRef'
+    RecommendationResponse:
+      type: object
+      required: [aeId, mode, totalCount, recommendations]
+      properties:
+        aeId:
+          type: string
+        aeInternalId:
+          type: string
+          nullable: true
+        mode:
+          $ref: '#/components/schemas/ExecutionMode'
+        totalCount:
+          type: integer
+          description: Recommendations across all types
+        recommendations:
+          type: object
+          description: By target type (keys are AttributeTypeCode), in screen order; each list sorted by name. Types with none are left out.
+          additionalProperties:
+            type: array
+            items:
+              $ref: '#/components/schemas/RecommendedAttribute'
+    RecommendedAttribute:
+      type: object
+      required: [id, name, reason]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          enum: [PENDING, ACCEPTED, REJECTED, SUPERSEDED]
+          description: Only on PERSIST and STORED (always PENDING there). Not set on PREVIEW.
+        reason:
+          $ref: '#/components/schemas/RecommendationReason'
+    RecommendationReason:
+      type: object
+      required: [text, reasonType, ruleCode]
+      properties:
+        text:
+          type: string
+          description: What the user sees
+        reasonType:
+          type: string
+          enum: [DETAILED, GENERIC]
+        ruleCode:
+          type: string
+          example: EST_LE_EMPLOYEE_MAPPING
+        relationshipPath:
+          type: string
+          example: EST -> Employee -> Legal Entity
+        evidence:
+          type: object
+          description: |
+            The mapping's evidence JSON. Starts with the driver ids (estId for one EST, estIds for more).
+            When several drivers point to the same target, their evidence is merged: numbers are added up,
+            arrays joined without duplicates, other values kept once.
+          additionalProperties: true
+    ApiError:
+      type: object
+      required: [status, title]
+      properties:
+        type:
+          type: string
+          example: about:blank
+        title:
+          type: string
+          example: Bad Request
+        status:
+          type: integer
+          example: 400
+        detail:
+          type: string
+        instance:
+          type: string
