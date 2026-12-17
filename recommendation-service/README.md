@@ -61,7 +61,7 @@ The response returns that evidence with the reason:
 | `EST_APPLICATION_OWNER_MAPPING` | EST -> APPLICATION | `est_application_mapping` (`business_function_id`, `app_code`) | From the workbook |
 | `EST_MODEL_OWNER_MAPPING` | EST -> MODEL | `est_model_mapping` (`business_function_id`, `model_id`) | From the workbook |
 | `EST_TPRM_ENGAGEMENT_MANAGER` | EST -> THIRD_PARTY | `est_third_party_mapping` (`business_function_id`, `engagement_id`) | From the workbook |
-| `RISK_UNIT_RISK_MAPPING` | RISK_UNIT -> RISK | `risk_unit_risk_mapping` | Placeholder |
+| `RISK_UNIT_RISK_INSTANCE_MAPPING` | RISK_UNIT -> RISK | `risk_unit_risk_mapping` (`risk_unit_code`, `risk_code`) | From the workbook |
 
 Adding a rule, or changing a mapping table, is one row in `recommendation_rule_config`. Table and column
 names are checked against a strict pattern before they go into SQL, and the ids are bound as parameters.
@@ -74,7 +74,9 @@ The driver column is compared as text, so `bigint` (`est_id`) and text ids both 
   `third_party_name`), and that `business_function_id` in the Application, Model and Third Party mappings holds the same value as the EST id tagged on the AE.
 - **`ae_attribute_recommendation`:** `recommendation-schema.sql` has the shape the service expects. Line it
   up with the existing table (column names, unique key on `ae_id, attr_type, attr_id`).
-- **Risk:** fill in its row once its workbook tab is final.
+- **Risk Unit tags:** RISK_UNIT is read from the AE's `archerRiskUnit` tags, and its id must equal `risk_unit_code`.
+  Only the target (Risk) master is checked for active; the workbook's open question on inactive Risk Instances
+  is left to the Transformation Service.
 - **Mapping tables are large?** The driver column is compared as text, so for a `bigint` driver add an index
   on `(est_id::text)` (or `(business_function_id::text)`) if the plan shows a sequential scan.
 

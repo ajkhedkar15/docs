@@ -73,10 +73,9 @@ CREATE TABLE IF NOT EXISTS aur_map_app.ae_attribute_recommendation (
 );
 CREATE INDEX IF NOT EXISTS ix_ae_attr_recommendation_ae ON aur_map_app.ae_attribute_recommendation (ae_id, status);
 -- The five rules from mAP_Attribute_Master_and_Recommendation_Reference_v2.
--- Legal Entity, Application, Model and Third Party follow the workbook (mapping table spec, reasons and evidence JSON).
+-- All five follow the workbook (mapping table spec, reasons and evidence JSON).
 -- The Application, Model and Third Party mappings key on business_function_id, the L4 EST Business Function ID, which is the EST id.
--- TODO: Risk is a placeholder until their mapping specs are shared:
--- table and column names, reason texts and the evidence keys in their detailed templates.
+-- TODO: the master tables and name columns are guesses (le_name, app_name, model_name, third_party_name, risk_name).
 --
 -- Placeholders in detailed_reason_template: any top-level key of the evidence JSON ({employeeCount}),
 -- plus {targetName}, {targetType}, {driverType}, {driverIds}. The detailed text is used only when the
@@ -116,12 +115,12 @@ VALUES
  'This Third Party is recommended because it is associated with an EST currently tagged to this Auditable Entity.',
  'This Third Party is recommended because its Engagement Manager belongs to an EST business function associated with this Auditable Entity.',
  true),
-('RISK_UNIT_RISK_MAPPING', 'RISK_UNIT', 'RISK',
- 'aur_map_app.risk_unit_risk_mapping', 'risk_unit_id', 'risk_id', 'evidence', 'active_flag',
- 'aur_map_app.risk_master', 'risk_id', 'risk_name', 'is_active',
- 'Risk Unit -> Risk Instance -> Risk',
+('RISK_UNIT_RISK_INSTANCE_MAPPING', 'RISK_UNIT', 'RISK',
+ 'aur_map_app.risk_unit_risk_mapping', 'risk_unit_code', 'risk_code', 'evidence', 'active_flag',
+ 'aur_map_app.risk_master', 'risk_code', 'risk_name', 'is_active',                -- TODO: check master and name column
+ 'Risk Unit -> Risk Instance -> L3 Risk',
  'This Risk is recommended because it is associated with a Risk Unit currently tagged to this Auditable Entity.',
- 'This Risk is recommended because {riskInstanceCount} risk instances of a Risk Unit associated with this Auditable Entity point to it.',
+ 'This Risk is recommended because it shares Risk Instances with a Risk Unit currently tagged to this Auditable Entity.',
  true)
 ON CONFLICT (rule_code) DO NOTHING;
 
