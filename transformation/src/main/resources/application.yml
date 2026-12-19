@@ -1,0 +1,20 @@
+# Standalone settings for running V2 on its own. In the real service these come from its own application.yml.
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/audit_ai_hub}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:postgres}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+
+transformation:
+  v2:
+    # Jobs V2 does not run yet (they still need the old Java handlers).
+    excluded-jobs: AE_MASTER_LOAD,AE_ATTRIBUTE_LOAD
+
+logging:
+  level:
+    # DEBUG prints every SQL statement with its parameters, ready to paste into DBeaver.
+    com.ss.corp.map.trans.v2: INFO
