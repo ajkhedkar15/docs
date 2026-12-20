@@ -22,6 +22,7 @@ TransformationControllerV2        POST /api/v2/transformations/jobs/{jobCode}/ru
 | POST | `/api/v2/transformations/run?jobType=MASTER\|MAPPING\|ALL` | Start all enabled jobs of a type, in dependency order |
 | POST | `/api/v2/transformations/jobs/{jobCode}/dry-run` | Run and roll back; returns the counts |
 | GET | `/api/v2/transformations/jobs/{jobCode}/sql` | The SQL the job would run |
+| GET | `/api/v2/transformations/jobs/{jobCode}/logic` | The job's business logic in plain English: sources, joins, filters, column rules, steps |
 | GET | `/api/v2/transformations/jobs/{jobCode}/runs` | Last 20 runs |
 | GET | `/api/v2/transformations/runs/{tranId}` | One run's audit row |
 | GET | `/api/v2/transformations/runs/{tranId}/errors` | One run's error rows |
