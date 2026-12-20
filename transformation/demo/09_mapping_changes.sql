@@ -132,6 +132,33 @@ CREATE TABLE IF NOT EXISTS aur_map_test.risk_unit_risk_mapping (
     deactivated_on       timestamp     NULL,
     CONSTRAINT uq_risk_unit_risk_pair UNIQUE (risk_unit_code, risk_code));
 
+-- Tables that already existed (e.g. with active_flag): add the engine's columns, copy active_flag into
+-- is_active and drop it, and add the unique pair the load's ON CONFLICT needs. Safe to re-run.
+DO $$
+DECLARE
+    m record;
+BEGIN
+    FOR m IN SELECT * FROM (VALUES
+        ('est_application_mapping', 'business_function_id, app_code'),
+        ('est_model_mapping',       'business_function_id, model_id'),
+        ('est_third_party_mapping', 'business_function_id, engagement_id'),
+        ('risk_unit_risk_mapping',  'risk_unit_code, risk_code')) AS v(tbl, pair)
+    LOOP
+        EXECUTE format('ALTER TABLE aur_map_test.%I
+            ADD COLUMN IF NOT EXISTS is_active         bool        NOT NULL DEFAULT true,
+            ADD COLUMN IF NOT EXISTS deactivated_on    timestamp   NULL,
+            ADD COLUMN IF NOT EXISTS last_updated_on   timestamp   NULL,
+            ADD COLUMN IF NOT EXISTS evidence          jsonb       NULL,
+            ADD COLUMN IF NOT EXISTS transformation_id varchar(36) NULL', m.tbl);
+        IF EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = 'aur_map_test' AND table_name = m.tbl AND column_name = 'active_flag') THEN
+            EXECUTE format('UPDATE aur_map_test.%I SET is_active = active_flag', m.tbl);
+            EXECUTE format('ALTER TABLE aur_map_test.%I DROP COLUMN active_flag', m.tbl);
+        END IF;
+        EXECUTE format('CREATE UNIQUE INDEX IF NOT EXISTS %I ON aur_map_test.%I (%s)', 'uq_' || m.tbl || '_pair', m.tbl, m.pair);
+    END LOOP;
+END $$;
+
 -- ---------- 4. Config of the 5 jobs ----------
 
 -- Start clean for the 4 new jobs: children first (join conditions go with their joins).
