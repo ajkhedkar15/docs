@@ -144,12 +144,15 @@ final class SqlPartsBuilder {
         return String.join(" AND ", conditions);
     }
 
-    /** Per alias, the source columns the statements use: mapped columns, filter columns, latest_row_order columns. */
+    /** Per alias, the source columns the statements use: mapped and fallback columns, filters, latest_row_order. */
     private Map<String, Set<String>> usedColumns() {
         Map<String, Set<String>> used = new LinkedHashMap<>();
         for (ColumnConfig column : definition.columns()) {
             if (!"CONSTANT".equals(column.getTransform())) {
                 add(used, definition.aliasOrDriver(column.getSourceAlias()), column.getSourceColumn());
+            }
+            if ("FALLBACK".equals(column.getTransform())) {
+                add(used, definition.aliasOrDriver(column.getSourceAlias()), column.getConstantValue());
             }
         }
         for (FilterConfig filter : definition.filters()) {
@@ -168,7 +171,10 @@ final class SqlPartsBuilder {
 
     // Columns, keys, filters, ordering
 
-    /** Target column -> SQL expression. CONSTANT columns become bound parameters named c_<target>. */
+    /**
+     * Target column -> SQL expression. CONSTANT columns become bound parameters named c_<target>.
+     * FALLBACK reads the column named in constant_value (same alias) when the source column is blank.
+     */
     private Map<String, String> columnExpressions() {
         Map<String, String> expressions = new LinkedHashMap<>();
         for (ColumnConfig column : definition.columns()) {
@@ -176,6 +182,10 @@ final class SqlPartsBuilder {
             if (transform == Transform.CONSTANT) {
                 params.put("c_" + column.getTargetColumn(), column.getConstantValue());
                 expressions.put(column.getTargetColumn(), ":c_" + column.getTargetColumn());
+            } else if (transform == Transform.FALLBACK) {
+                String alias = definition.aliasOrDriver(column.getSourceAlias());
+                expressions.put(column.getTargetColumn(), SqlExpressions.fallback(
+                        ref(alias, column.getSourceColumn()), ref(alias, column.getConstantValue())));
             } else {
                 String ref = ref(definition.aliasOrDriver(column.getSourceAlias()), column.getSourceColumn());
                 expressions.put(column.getTargetColumn(), SqlExpressions.transform(ref, transform));

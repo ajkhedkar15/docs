@@ -1,6 +1,7 @@
 package com.ss.corp.map.trans.v2.engine;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -146,13 +147,23 @@ public class JobSql {
         return new SqlStatement(sql, Map.of());
     }
 
-    /** SYNC: set inactive every active row this run did not write. Rows are never deleted. */
+    /**
+     * SYNC: set inactive every active row this run did not write. Rows are never deleted.
+     * When the job has inactive_status_column, that column is set to inactive_status_value too (e.g. ae_status).
+     */
     public SqlStatement deactivateMissingRows(JobConfig job, String tranId) {
+        Map<String, Object> params = new HashMap<>(Map.of(TRAN_ID_PARAM, tranId));
+        String status = "";
+        if (job.getInactiveStatusColumn() != null && !job.getInactiveStatusColumn().isBlank()) {
+            status = ", " + Sql.quote(job.getInactiveStatusColumn().trim()) + " = :inactiveStatus";
+            params.put("inactiveStatus", job.getInactiveStatusValue());
+        }
         String sql = Sql.fill("""
-                UPDATE {target} SET {active} = FALSE, "deactivated_on" = (NOW() AT TIME ZONE 'UTC')
+                UPDATE {target} SET {active} = FALSE, "deactivated_on" = (NOW() AT TIME ZONE 'UTC'){status}
                 WHERE {active} AND "transformation_id" IS DISTINCT FROM :{param}""",
-                "target", targetTable(job), "active", Sql.quote(activeColumn(job)), "param", TRAN_ID_PARAM);
-        return new SqlStatement(sql, Map.of(TRAN_ID_PARAM, tranId));
+                "target", targetTable(job), "active", Sql.quote(activeColumn(job)), "status", status,
+                "param", TRAN_ID_PARAM);
+        return new SqlStatement(sql, params);
     }
 
     /** FULL_RELOAD: empty the target first. DELETE, not TRUNCATE, because other tables reference masters by FK. */

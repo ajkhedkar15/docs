@@ -147,7 +147,10 @@ public class TransformationLogicServiceV2 {
         if (!"SYNC".equals(definition.job().getLoadMode())) {
             return null;
         }
-        return "Mark rows in " + target(definition.job()) + " that this run did not load as inactive.";
+        JobConfig job = definition.job();
+        String status = job.getInactiveStatusColumn() == null || job.getInactiveStatusColumn().isBlank() ? ""
+                : " and set " + job.getInactiveStatusColumn() + " to '" + job.getInactiveStatusValue() + "'";
+        return "Mark rows in " + target(job) + " that this run did not load as inactive" + status + ".";
     }
 
     /** 10. Optional extra Java step after the load, in the same transaction. */
@@ -262,6 +265,8 @@ public class TransformationLogicServiceV2 {
             case "YES_NO" -> "'Yes' when the value is YES (any case), otherwise 'No'";
             case "CONSTANT" -> "always '" + column.getConstantValue() + "'";
             case "NOT_BLANK" -> "true when the source has a value, otherwise false";
+            case "SPLIT_ARRAY" -> "split on commas into a list, each value trimmed, blanks dropped";
+            case "FALLBACK" -> "trimmed; when blank, " + column.getConstantValue() + " is used instead";
             default -> column.getTransform();
         };
     }

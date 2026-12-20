@@ -54,6 +54,32 @@ class JobSqlTest {
         JobRunner.checkRowCounts(job, 10, 9);   // 10% drop is allowed
     }
 
+    @Test
+    void fallbackAndSplitArrayTransforms() {
+        JobDefinition definition = legalEntityJob("SYNC");
+        ColumnConfig name = definition.columns().get(1);
+        name.setTransform("FALLBACK");
+        name.setConstantValue("legal_entity_code");
+        definition.columns().get(2).setTransform("SPLIT_ARRAY");
+        String sql = jobSql.load(definition).sql();
+        assertThat(sql)
+                .contains("COALESCE(NULLIF(TRIM(s.\"le__legal_entity_name\"::text), ''), "
+                        + "NULLIF(TRIM(s.\"le__legal_entity_code\"::text), '')) AS \"le_name\"")
+                .contains("le.\"legal_entity_code\" AS \"le__legal_entity_code\"")
+                .contains("ARRAY(SELECT TRIM(part) FROM unnest(string_to_array(s.\"msi_le__key\"::text, ','))");
+    }
+
+    @Test
+    void syncDeactivationCanAlsoSetAStatus() {
+        JobConfig job = legalEntityJob("SYNC").job();
+        assertThat(jobSql.deactivateMissingRows(job, "t1").sql()).doesNotContain("inactiveStatus");
+        job.setInactiveStatusColumn("ae_status");
+        job.setInactiveStatusValue("Inactive");
+        SqlStatement deactivate = jobSql.deactivateMissingRows(job, "t1");
+        assertThat(deactivate.sql()).contains(", \"ae_status\" = :inactiveStatus");
+        assertThat(deactivate.params()).containsEntry("inactiveStatus", "Inactive");
+    }
+
     /** LEGAL_ENTITY_MASTER_LOAD as configured in the live tables (shortened to 3 columns). */
     private static JobDefinition legalEntityJob(String loadMode) {
         JobConfig job = new JobConfig();

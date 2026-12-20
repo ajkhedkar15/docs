@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS aur_transformation.transformation_job_config (
     max_drop_percent     numeric(5,2)   NULL,
     enabled              bool           NOT NULL DEFAULT false,
     handler_key          varchar(100)   NULL,
+    inactive_status_column varchar(63)  NULL,
+    inactive_status_value  varchar(100) NULL,
     cron_expression      varchar(100)   NULL,
     description          varchar(1000)  NULL,
     config_version       int4           NOT NULL DEFAULT 1,
@@ -116,10 +118,13 @@ CREATE TABLE IF NOT EXISTS aur_transformation.transformation_column_config (
     CONSTRAINT uq_transformation_column_target UNIQUE (job_code, target_column),
     CONSTRAINT ck_column_input CHECK (
         ("transform" = 'CONSTANT' AND constant_value IS NOT NULL AND source_alias IS NULL AND source_column IS NULL)
-        OR ("transform" <> 'CONSTANT' AND source_alias IS NOT NULL AND source_column IS NOT NULL
+        OR ("transform" = 'FALLBACK' AND source_alias IS NOT NULL AND source_column IS NOT NULL
+            AND constant_value IS NOT NULL)
+        OR ("transform" NOT IN ('CONSTANT', 'FALLBACK') AND source_alias IS NOT NULL AND source_column IS NOT NULL
             AND constant_value IS NULL)),
     CONSTRAINT transformation_column_config_transform_check CHECK ("transform" IN (
-        'DIRECT', 'TRIM', 'NULLIF_EMPTY', 'UPPER', 'LOWER', 'REMOVE_COMMAS', 'YES_NO', 'CONSTANT', 'NOT_BLANK')),
+        'DIRECT', 'TRIM', 'NULLIF_EMPTY', 'UPPER', 'LOWER', 'REMOVE_COMMAS', 'YES_NO', 'CONSTANT', 'NOT_BLANK',
+        'SPLIT_ARRAY', 'FALLBACK')),
     CONSTRAINT fk_column_source FOREIGN KEY (job_code, source_alias)
         REFERENCES aur_transformation.transformation_source_config (job_code, alias),
     CONSTRAINT transformation_column_config_job_code_fkey FOREIGN KEY (job_code)

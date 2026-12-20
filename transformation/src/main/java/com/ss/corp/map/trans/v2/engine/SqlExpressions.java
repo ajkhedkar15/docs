@@ -14,7 +14,7 @@ import com.ss.corp.map.trans.v2.exception.TransformationException;
  */
 final class SqlExpressions {
 
-    enum Transform { DIRECT, TRIM, NULLIF_EMPTY, UPPER, LOWER, REMOVE_COMMAS, YES_NO, CONSTANT, NOT_BLANK }
+    enum Transform { DIRECT, TRIM, NULLIF_EMPTY, UPPER, LOWER, REMOVE_COMMAS, YES_NO, CONSTANT, NOT_BLANK, SPLIT_ARRAY, FALLBACK }
 
     enum FilterOp { EQ, NE, LIKE, IN, NOT_IN, IS_NULL, IS_NOT_NULL, IS_BLANK, IS_NOT_BLANK }
 
@@ -23,7 +23,10 @@ final class SqlExpressions {
     private SqlExpressions() {
     }
 
-    /** column_config.transform applied to a column. CONSTANT is not handled here (it is a bound parameter). */
+    /**
+     * column_config.transform applied to a column. CONSTANT (a bound parameter) and FALLBACK (needs a second
+     * column, see {@link #fallback}) are not handled here.
+     */
     static String transform(String column, Transform transform) {
         String text = column + "::text";
         return switch (transform) {
@@ -35,8 +38,16 @@ final class SqlExpressions {
             case REMOVE_COMMAS -> "REPLACE(TRIM(" + text + "), ',', '')";
             case YES_NO -> "CASE WHEN UPPER(TRIM(" + text + ")) = 'YES' THEN 'Yes' ELSE 'No' END";
             case NOT_BLANK -> "(NULLIF(TRIM(" + text + "), '') IS NOT NULL)";
+            case SPLIT_ARRAY -> "ARRAY(SELECT TRIM(part) FROM unnest(string_to_array(" + text + ", ',')) AS part"
+                    + " WHERE NULLIF(TRIM(part), '') IS NOT NULL)";
             case CONSTANT -> throw new IllegalStateException("CONSTANT is a bound parameter");
+            case FALLBACK -> throw new IllegalStateException("FALLBACK needs a second column: use fallback()");
         };
+    }
+
+    /** FALLBACK: the trimmed column, or the trimmed fallback column when the first one is blank. */
+    static String fallback(String column, String fallbackColumn) {
+        return "COALESCE(NULLIF(TRIM(" + column + "::text), ''), NULLIF(TRIM(" + fallbackColumn + "::text), ''))";
     }
 
     /** True when a business key value is present. Rows failing this are rejected and reported. */

@@ -45,3 +45,12 @@ mvn spring-boot:run          # DB_URL / DB_USER / DB_PASSWORD, defaults to local
 curl -X POST "localhost:8080/api/v2/transformations/run?jobType=ALL"
 ```
 The demo seeds EST_MASTER_LOAD, LEGAL_ENTITY_MASTER_LOAD and EST_LE_MAPPING with their live config.
+
+## Notes added later
+
+- **Transforms** `SPLIT_ARRAY` ("A, B" -> `{A,B}`) and `FALLBACK` (blank -> the column named in `constant_value`, same alias).
+- **SYNC status**: optional `job_config.inactive_status_column` / `inactive_status_value`; SYNC deactivation sets that column too (AE: `ae_status = 'Inactive'`).
+- **AE_MASTER_LOAD** is a plain config job (no handler). DB and config changes: `demo/05_auditable_entity_changes.sql`.
+- **LE parent/child** is a handler (`le_parent_child`, `LegalEntityParentChildHandler`). It rebuilds `le_parent_child_mapping`; unresolved children are UNMATCHED error rows.
+- **Error rows** are saved after the audit row in their own transaction; if that fails, the run stays SUCCESS with a warning.
+- **GET /jobs/{jobCode}/logic** explains a job in plain English, from config.

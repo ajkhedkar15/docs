@@ -12,7 +12,7 @@ spring:
 transformation:
   v2:
     # Jobs V2 does not run yet (they still need the old Java handlers).
-    excluded-jobs: AE_MASTER_LOAD,AE_ATTRIBUTE_LOAD
+    excluded-jobs: AE_ATTRIBUTE_LOAD
 
 logging:
   level:
