@@ -45,6 +45,7 @@ public record RunResult(
     /** The first rows of a list, plus how many there are in total. */
     public record Sample<T>(int total, List<T> rows) {
 
+        /** An empty sample. */
         public static <T> Sample<T> none() {
             return new Sample<>(0, List.of());
         }

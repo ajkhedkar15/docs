@@ -43,6 +43,7 @@ final class SqlPartsBuilder {
         return SqlParts.ROW + "." + Sql.quote(alias + SEPARATOR + column);
     }
 
+    /** Builds each part in turn and puts them together. */
     private SqlParts build() {
         String sourceCtes = sourceCtes();
         String relation = joinedRelation();
@@ -56,9 +57,7 @@ final class SqlPartsBuilder {
                 driverFilters(), orderBy, params);
     }
 
-    // ---------------------------------------------------------------------------------
     // Sources
-    // ---------------------------------------------------------------------------------
 
     /** One CTE per source: {@code src_le AS (...)}. Filters of JOINED sources go inside their CTE. */
     private String sourceCtes() {
@@ -112,9 +111,7 @@ final class SqlPartsBuilder {
         return filters;
     }
 
-    // ---------------------------------------------------------------------------------
     // Joins
-    // ---------------------------------------------------------------------------------
 
     /** {@code (SELECT le."col" AS "le__col", ... FROM src_le le LEFT JOIN src_msi_le msi_le ON ...) s} */
     private String joinedRelation() {
@@ -164,13 +161,12 @@ final class SqlPartsBuilder {
         return used;
     }
 
+    /** Adds a column to an alias's set (keeps order, no duplicates). */
     private static void add(Map<String, Set<String>> map, String alias, String column) {
         map.computeIfAbsent(alias, key -> new LinkedHashSet<>()).add(column);
     }
 
-    // ---------------------------------------------------------------------------------
     // Columns, keys, filters, ordering
-    // ---------------------------------------------------------------------------------
 
     /** Target column -> SQL expression. CONSTANT columns become bound parameters named c_<target>. */
     private Map<String, String> columnExpressions() {

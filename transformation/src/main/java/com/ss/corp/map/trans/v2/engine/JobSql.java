@@ -22,6 +22,29 @@ public class JobSql {
     static final int DUPLICATE_SAMPLE_LIMIT = 20;
     static final int REJECTED_SAMPLE_LIMIT = 1000;
 
+    /** The load statement. prev = target before; loaded = rows written; the final SELECT counts them. */
+    private static final String LOAD_TEMPLATE = """
+            WITH {sources},
+            {src},
+            prev AS (
+                SELECT {keyAliases}, {dataRow} AS old_row, {active} AS was_active
+                FROM {target}
+            ),
+            loaded AS (
+                INSERT INTO {target} ({insertColumns})
+                SELECT {values}
+                FROM src s
+                WHERE TRUE
+            {onConflict}    RETURNING (xmax = 0) AS is_insert, {keyAliases}, {dataRow} AS new_row
+            )
+            SELECT
+                COUNT(*) FILTER (WHERE l.is_insert) AS inserted_count,
+                COUNT(*) FILTER (WHERE NOT l.is_insert AND (p.old_row IS DISTINCT FROM l.new_row OR p.was_active IS NOT TRUE)) AS updated_count,
+                COUNT(*) FILTER (WHERE NOT l.is_insert AND p.old_row IS NOT DISTINCT FROM l.new_row AND p.was_active IS TRUE) AS unchanged_count,
+                COUNT(*) FILTER (WHERE NOT l.is_insert AND p.was_active IS FALSE) AS reactivated_count
+            FROM loaded l
+            LEFT JOIN prev p ON {keyJoin}""";
+
     /** Preview: the rows the load would write, one per business key. Touches no data. */
     public SqlStatement preview(JobDefinition definition) {
         SqlParts parts = SqlPartsBuilder.build(definition);
@@ -61,28 +84,6 @@ public class JobSql {
                 "keyJoin", keyJoin(keys.size()));
         return new SqlStatement(sql, parts.params());
     }
-
-    private static final String LOAD_TEMPLATE = """
-            WITH {sources},
-            {src},
-            prev AS (
-                SELECT {keyAliases}, {dataRow} AS old_row, {active} AS was_active
-                FROM {target}
-            ),
-            loaded AS (
-                INSERT INTO {target} ({insertColumns})
-                SELECT {values}
-                FROM src s
-                WHERE TRUE
-            {onConflict}    RETURNING (xmax = 0) AS is_insert, {keyAliases}, {dataRow} AS new_row
-            )
-            SELECT
-                COUNT(*) FILTER (WHERE l.is_insert) AS inserted_count,
-                COUNT(*) FILTER (WHERE NOT l.is_insert AND (p.old_row IS DISTINCT FROM l.new_row OR p.was_active IS NOT TRUE)) AS updated_count,
-                COUNT(*) FILTER (WHERE NOT l.is_insert AND p.old_row IS NOT DISTINCT FROM l.new_row AND p.was_active IS TRUE) AS unchanged_count,
-                COUNT(*) FILTER (WHERE NOT l.is_insert AND p.was_active IS FALSE) AS reactivated_count
-            FROM loaded l
-            LEFT JOIN prev p ON {keyJoin}""";
 
     /** Keys whose top-ranked source rows differ. The load keeps the first row; these keys are reported. */
     public SqlStatement duplicateKeys(JobDefinition definition) {
@@ -231,6 +232,7 @@ public class JobSql {
         return String.join(" AND ", conditions);
     }
 
+    /** "schema"."table" of the job's target. */
     private static String targetTable(JobConfig job) {
         return Sql.table(job.getTargetSchema(), job.getTargetTable());
     }

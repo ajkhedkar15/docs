@@ -25,6 +25,7 @@ public record JobDefinition(
         List<JoinConfig> joins,
         List<JoinCondition> joinConditions) {
 
+    /** The job's code, e.g. LEGAL_ENTITY_MASTER_LOAD. */
     public String jobCode() {
         return job.getJobCode();
     }

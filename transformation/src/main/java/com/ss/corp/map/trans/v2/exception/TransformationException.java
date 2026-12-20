@@ -24,6 +24,7 @@ public class TransformationException extends RuntimeException {
         this.type = type;
     }
 
+    /** Shortcut for a CONFIG failure. */
     public static TransformationException config(String message) {
         return new TransformationException(Type.CONFIG, message);
     }

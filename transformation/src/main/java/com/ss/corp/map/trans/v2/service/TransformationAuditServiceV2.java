@@ -145,6 +145,7 @@ public class TransformationAuditServiceV2 {
         errors.saveAll(rows);
     }
 
+    /** Builds one transformation_error row. */
     private static ErrorRecord error(String tranId, String jobCode, String type, String key, String detail, String row) {
         ErrorRecord error = new ErrorRecord();
         error.setTranId(tranId);
@@ -157,6 +158,7 @@ public class TransformationAuditServiceV2 {
         return error;
     }
 
+    /** Writes a value as a JSON string for the jsonb columns. */
     private String toJson(Object value) {
         try {
             return json.writeValueAsString(value);

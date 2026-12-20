@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 import com.ss.corp.map.trans.v2.entity.AuditRecord;
 
+/** Writes and reads transformation_audit. */
 public interface AuditRecordRepository extends JpaRepository<AuditRecord, String> {
 
     /** The most recent run of a job. */
