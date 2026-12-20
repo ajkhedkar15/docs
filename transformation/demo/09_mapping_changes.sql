@@ -134,13 +134,6 @@ CREATE TABLE IF NOT EXISTS aur_map_test.risk_unit_risk_mapping (
 
 -- ---------- 4. Config of the 5 jobs ----------
 
--- Some config rows were inserted with explicit ids: move each id sequence past the highest id first.
-SELECT setval(pg_get_serial_sequence('aur_transformation.transformation_source_config', 'id'), (SELECT COALESCE(MAX(id), 0) + 1 FROM aur_transformation.transformation_source_config), false);
-SELECT setval(pg_get_serial_sequence('aur_transformation.transformation_join_config', 'id'), (SELECT COALESCE(MAX(id), 0) + 1 FROM aur_transformation.transformation_join_config), false);
-SELECT setval(pg_get_serial_sequence('aur_transformation.transformation_join_condition', 'id'), (SELECT COALESCE(MAX(id), 0) + 1 FROM aur_transformation.transformation_join_condition), false);
-SELECT setval(pg_get_serial_sequence('aur_transformation.transformation_filter_config', 'id'), (SELECT COALESCE(MAX(id), 0) + 1 FROM aur_transformation.transformation_filter_config), false);
-SELECT setval(pg_get_serial_sequence('aur_transformation.transformation_column_config', 'id'), (SELECT COALESCE(MAX(id), 0) + 1 FROM aur_transformation.transformation_column_config), false);
-
 -- Start clean for the 4 new jobs: children first (join conditions go with their joins).
 DELETE FROM aur_transformation.transformation_join_config WHERE job_code IN ('EST_APPLICATION_MAPPING', 'EST_MODEL_MAPPING', 'EST_THIRD_PARTY_MAPPING', 'RISK_UNIT_RISK_MAPPING');
 DELETE FROM aur_transformation.transformation_column_config WHERE job_code IN ('EST_APPLICATION_MAPPING', 'EST_MODEL_MAPPING', 'EST_THIRD_PARTY_MAPPING', 'RISK_UNIT_RISK_MAPPING');
@@ -171,8 +164,8 @@ WITH src AS (SELECT 'audit_foundational'::text AS schema_name,
                     (SELECT target_schema FROM aur_transformation.transformation_job_config
                      WHERE job_code = 'EST_MASTER_LOAD') AS master_schema)
 INSERT INTO aur_transformation.transformation_source_config
- (job_code, alias, source_schema, source_table, role, business_key_column, latest_mode, snapshot_column)
-SELECT v.job_code, v.alias, CASE WHEN v.is_source THEN src.schema_name ELSE src.master_schema END,
+ (id, job_code, alias, source_schema, source_table, role, business_key_column, latest_mode, snapshot_column)
+SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_source_config) + row_number() OVER (), v.job_code, v.alias, CASE WHEN v.is_source THEN src.schema_name ELSE src.master_schema END,
        v.source_table, v.role, v.business_key_column, v.latest_mode, v.snapshot_column
 FROM src, (VALUES
  ('EST_APPLICATION_MAPPING', 'APP',  false, 'application_master',            'DRIVER', NULL,                    'ALL_ROWS',          NULL),
@@ -198,8 +191,10 @@ FROM src, (VALUES
 
 -- Joins: every condition uses LIST, so one value or a comma list both work.
 -- A side may name several columns ("a, b"): their values form one list (Applications: SME + SVP ids).
-INSERT INTO aur_transformation.transformation_join_config (job_code, join_ordinal, left_alias, right_alias, join_type) VALUES
- ('EST_APPLICATION_MAPPING', 1, 'APP',   'AIW',  'INNER'),
+INSERT INTO aur_transformation.transformation_join_config (id, job_code, join_ordinal, left_alias, right_alias, join_type)
+SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_join_config) + row_number() OVER (), v.*
+FROM (VALUES
+('EST_APPLICATION_MAPPING', 1, 'APP',   'AIW',  'INNER'),
  ('EST_APPLICATION_MAPPING', 2, 'AIW',   'EMP',  'INNER'),
  ('EST_APPLICATION_MAPPING', 3, 'EMP',   'EST',  'INNER'),
  ('EST_MODEL_MAPPING',       1, 'MODEL', 'RMG',  'INNER'),
@@ -210,12 +205,13 @@ INSERT INTO aur_transformation.transformation_join_config (job_code, join_ordina
  ('EST_THIRD_PARTY_MAPPING', 3, 'EMP',   'EST',  'INNER'),
  ('RISK_UNIT_RISK_MAPPING',  1, 'RU',    'RUS',  'INNER'),
  ('RISK_UNIT_RISK_MAPPING',  2, 'RUS',   'RTX',  'INNER'),
- ('RISK_UNIT_RISK_MAPPING',  3, 'RTX',   'RISK', 'INNER');
+ ('RISK_UNIT_RISK_MAPPING',  3, 'RTX',   'RISK', 'INNER')
+) AS v(job_code, join_ordinal, left_alias, right_alias, join_type);
 
 -- left_format / right_format say what each side holds. Change one value when a source improves,
 -- e.g. model_owners FIRST_LAST -> EMPLOYEE_ID once RMG has owner ids.
-INSERT INTO aur_transformation.transformation_join_condition (join_id, left_column, right_column, normalize, left_format, right_format)
-SELECT j.id, v.left_column, v.right_column, 'LIST', v.left_format, v.right_format
+INSERT INTO aur_transformation.transformation_join_condition (id, join_id, left_column, right_column, normalize, left_format, right_format)
+SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_join_condition) + row_number() OVER (), j.id, v.left_column, v.right_column, 'LIST', v.left_format, v.right_format
 FROM (VALUES
  ('EST_APPLICATION_MAPPING', 1, 'app_code',              'application_code',     'VALUE',       'VALUE'),
  ('EST_APPLICATION_MAPPING', 2, 'business_sme_emp_id, business_authorizing_svp_emp_id', 'employee_id', 'EMPLOYEE_ID', 'EMPLOYEE_ID'),
@@ -233,18 +229,21 @@ FROM (VALUES
 JOIN aur_transformation.transformation_join_config j ON j.job_code = v.job_code AND j.join_ordinal = v.join_ordinal;
 
 -- Filters: active masters and ESTs, active employees.
-INSERT INTO aur_transformation.transformation_filter_config (job_code, source_alias, source_column, operator, filter_values) VALUES
- ('EST_APPLICATION_MAPPING', 'APP',   'is_active',       'EQ', '{true}'),
- ('EST_APPLICATION_MAPPING', 'EMP',   'employee_status', 'EQ', '{A}'),
- ('EST_APPLICATION_MAPPING', 'EST',   'is_active',       'EQ', '{true}'),
- ('EST_MODEL_MAPPING',       'MODEL', 'is_active',       'EQ', '{true}'),
- ('EST_MODEL_MAPPING',       'EMP',   'employee_status', 'EQ', '{A}'),
- ('EST_MODEL_MAPPING',       'EST',   'is_active',       'EQ', '{true}'),
- ('EST_THIRD_PARTY_MAPPING', 'TPRM',  'is_active',       'EQ', '{true}'),
- ('EST_THIRD_PARTY_MAPPING', 'EMP',   'employee_status', 'EQ', '{A}'),
- ('EST_THIRD_PARTY_MAPPING', 'EST',   'is_active',       'EQ', '{true}'),
- ('RISK_UNIT_RISK_MAPPING',  'RU',    'is_active',       'EQ', '{true}'),
- ('RISK_UNIT_RISK_MAPPING',  'RISK',  'is_active',       'EQ', '{true}');
+INSERT INTO aur_transformation.transformation_filter_config (id, job_code, source_alias, source_column, operator, filter_values)
+SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_filter_config) + row_number() OVER (), v.*
+FROM (VALUES
+('EST_APPLICATION_MAPPING', 'APP',   'is_active',       'EQ', '{true}'::text[]),
+ ('EST_APPLICATION_MAPPING', 'EMP',   'employee_status', 'EQ', '{A}'::text[]),
+ ('EST_APPLICATION_MAPPING', 'EST',   'is_active',       'EQ', '{true}'::text[]),
+ ('EST_MODEL_MAPPING',       'MODEL', 'is_active',       'EQ', '{true}'::text[]),
+ ('EST_MODEL_MAPPING',       'EMP',   'employee_status', 'EQ', '{A}'::text[]),
+ ('EST_MODEL_MAPPING',       'EST',   'is_active',       'EQ', '{true}'::text[]),
+ ('EST_THIRD_PARTY_MAPPING', 'TPRM',  'is_active',       'EQ', '{true}'::text[]),
+ ('EST_THIRD_PARTY_MAPPING', 'EMP',   'employee_status', 'EQ', '{A}'::text[]),
+ ('EST_THIRD_PARTY_MAPPING', 'EST',   'is_active',       'EQ', '{true}'::text[]),
+ ('RISK_UNIT_RISK_MAPPING',  'RU',    'is_active',       'EQ', '{true}'::text[]),
+ ('RISK_UNIT_RISK_MAPPING',  'RISK',  'is_active',       'EQ', '{true}'::text[])
+) AS v(job_code, source_alias, source_column, operator, filter_values);
 -- Application tier filter (MVP takes all tiers 0-4). Check the tier values first, then enable it if needed:
 -- INSERT INTO aur_transformation.transformation_filter_config (job_code, source_alias, source_column, operator, filter_values)
 -- VALUES ('EST_APPLICATION_MAPPING', 'APP', 'tier', 'IN', '{0,1,2,3,4}');
@@ -252,8 +251,10 @@ INSERT INTO aur_transformation.transformation_filter_config (job_code, source_al
 -- Columns: the pair (business key) plus evidence.
 -- EVIDENCE counts distinct values of its source column. RUS.list__risk_instances is the shared risk
 -- instance id the LIST join produced (LIST adds a "list__<column>" value column to the source).
-INSERT INTO aur_transformation.transformation_column_config (job_code, source_alias, source_column, target_column, transform, constant_value) VALUES
- ('EST_APPLICATION_MAPPING', 'EST',   'est_business_func_id', 'business_function_id', 'DIRECT', NULL),
+INSERT INTO aur_transformation.transformation_column_config (id, job_code, source_alias, source_column, target_column, transform, constant_value)
+SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_column_config) + row_number() OVER (), v.*
+FROM (VALUES
+('EST_APPLICATION_MAPPING', 'EST',   'est_business_func_id', 'business_function_id', 'DIRECT', NULL),
  ('EST_APPLICATION_MAPPING', 'APP',   'app_code',             'app_code',             'DIRECT', NULL),
  ('EST_APPLICATION_MAPPING', 'EMP',   'employee_id',          'evidence',             'EVIDENCE',
    '{"ruleCode": "EST_APPLICATION_OWNER_MAPPING", "relationshipPath": "EST -> Employee Role -> Application", "source": "snow_aiw_applications_g"}'),
@@ -271,7 +272,8 @@ INSERT INTO aur_transformation.transformation_column_config (job_code, source_al
  ('RISK_UNIT_RISK_MAPPING',  'RU',    'risk_unit_code',       'risk_unit_code',       'DIRECT', NULL),
  ('RISK_UNIT_RISK_MAPPING',  'RISK',  'risk_code',            'risk_code',            'DIRECT', NULL),
  ('RISK_UNIT_RISK_MAPPING',  'RUS',   'list__risk_instances', 'evidence',             'EVIDENCE',
-   '{"ruleCode": "RISK_UNIT_RISK_INSTANCE_MAPPING", "relationshipPath": "Risk Unit -> Risk Instance -> L3 Risk", "source": "ArcherX"}');
+   '{"ruleCode": "RISK_UNIT_RISK_INSTANCE_MAPPING", "relationshipPath": "Risk Unit -> Risk Instance -> L3 Risk", "source": "ArcherX"}')
+) AS v(job_code, source_alias, source_column, target_column, transform, constant_value);
 
 -- Run order: each mapping after its masters.
 INSERT INTO aur_transformation.transformation_dependency (job_code, depends_on_job_code)
@@ -292,10 +294,23 @@ FROM aur_transformation.transformation_join_config j
 WHERE j.id = c.join_id AND j.job_code = 'EST_LE_MAPPING';
 
 DELETE FROM aur_transformation.transformation_filter_config WHERE job_code = 'EST_LE_MAPPING' AND source_alias = 'LE';
-INSERT INTO aur_transformation.transformation_filter_config (job_code, source_alias, source_column, operator, filter_values)
-VALUES ('EST_LE_MAPPING', 'LE', 'is_active', 'EQ', '{true}');
+INSERT INTO aur_transformation.transformation_filter_config (id, job_code, source_alias, source_column, operator, filter_values)
+SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_filter_config) + row_number() OVER (), v.*
+FROM (VALUES
+('EST_LE_MAPPING', 'LE', 'is_active', 'EQ', '{true}'::text[])
+) AS v(job_code, source_alias, source_column, operator, filter_values);
 
 DELETE FROM aur_transformation.transformation_column_config WHERE job_code = 'EST_LE_MAPPING' AND target_column = 'evidence';
-INSERT INTO aur_transformation.transformation_column_config (job_code, source_alias, source_column, target_column, transform, constant_value)
-VALUES ('EST_LE_MAPPING', 'EMP', 'employee_id', 'evidence', 'EVIDENCE',
-        '{"ruleCode": "EST_LE_MAPPING", "relationshipPath": "EST -> Employee -> Legal Entity", "source": "archer_or_employee_mapping_g"}');
+INSERT INTO aur_transformation.transformation_column_config (id, job_code, source_alias, source_column, target_column, transform, constant_value)
+SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_column_config) + row_number() OVER (), v.*
+FROM (VALUES
+('EST_LE_MAPPING', 'EMP', 'employee_id', 'evidence', 'EVIDENCE',
+        '{"ruleCode": "EST_LE_MAPPING", "relationshipPath": "EST -> Employee -> Legal Entity", "source": "archer_or_employee_mapping_g"}')
+) AS v(job_code, source_alias, source_column, target_column, transform, constant_value);
+
+-- ---------- 6. Only where id has an identity/sequence: move it past the ids written above (no-op otherwise) ----------
+SELECT setval(pg_get_serial_sequence('aur_transformation.transformation_source_config', 'id'), (SELECT COALESCE(MAX(id), 0) + 1 FROM aur_transformation.transformation_source_config), false);
+SELECT setval(pg_get_serial_sequence('aur_transformation.transformation_join_config', 'id'), (SELECT COALESCE(MAX(id), 0) + 1 FROM aur_transformation.transformation_join_config), false);
+SELECT setval(pg_get_serial_sequence('aur_transformation.transformation_join_condition', 'id'), (SELECT COALESCE(MAX(id), 0) + 1 FROM aur_transformation.transformation_join_condition), false);
+SELECT setval(pg_get_serial_sequence('aur_transformation.transformation_filter_config', 'id'), (SELECT COALESCE(MAX(id), 0) + 1 FROM aur_transformation.transformation_filter_config), false);
+SELECT setval(pg_get_serial_sequence('aur_transformation.transformation_column_config', 'id'), (SELECT COALESCE(MAX(id), 0) + 1 FROM aur_transformation.transformation_column_config), false);
