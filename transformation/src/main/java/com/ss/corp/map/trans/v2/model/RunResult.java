@@ -17,6 +17,7 @@ import java.util.Map;
  * @param duplicateKeys  keys that had more than one different source row (first one loaded)
  * @param rejectedRows   source rows skipped because their business key is blank
  * @param warnings       anything the user should know, e.g. a handler that was not run
+ * @param handlerErrors  rows a handler wants recorded in transformation_error, e.g. UNMATCHED children
  * @param dryRun         true when everything was rolled back
  */
 public record RunResult(
@@ -31,6 +32,7 @@ public record RunResult(
         Sample<String> duplicateKeys,
         Sample<RejectedRow> rejectedRows,
         List<String> warnings,
+        List<HandlerError> handlerErrors,
         boolean dryRun) {
 
     /** Rows this run wrote (inserted + updated + unchanged). */
@@ -40,6 +42,10 @@ public record RunResult(
 
     /** A source row that was not loaded because its business key is blank. */
     public record RejectedRow(String businessKey, String sourceRow) {
+    }
+
+    /** One problem a handler found, saved as a transformation_error row. */
+    public record HandlerError(String errorType, String businessKey, String detail) {
     }
 
     /** The first rows of a list, plus how many there are in total. */

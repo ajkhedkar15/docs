@@ -18,6 +18,7 @@ import com.ss.corp.map.trans.v2.entity.JobConfig;
 import com.ss.corp.map.trans.v2.entity.SourceConfig;
 import com.ss.corp.map.trans.v2.exception.TransformationException;
 import com.ss.corp.map.trans.v2.exception.TransformationException.Type;
+import com.ss.corp.map.trans.v2.handler.HandlerResult;
 import com.ss.corp.map.trans.v2.handler.JobHandler;
 import com.ss.corp.map.trans.v2.handler.JobHandlerRegistry;
 import com.ss.corp.map.trans.v2.model.JobDefinition;
@@ -87,7 +88,8 @@ public class JobRunner {
 
         RunResult result = new RunResult(existing, count(counts, "inserted_count"), count(counts, "updated_count"),
                 count(counts, "unchanged_count"), count(counts, "reactivated_count"), deactivated,
-                fullReload ? existing : 0, snapshots, duplicates, rejected, new ArrayList<>(), dryRun);
+                fullReload ? existing : 0, snapshots, duplicates, rejected, new ArrayList<>(),
+                new ArrayList<>(), dryRun);
         runHandler(definition, tranId, result);                              // 10. optional extra step
         return result;
     }
@@ -210,7 +212,9 @@ public class JobRunner {
             result.warnings().add("handler_key " + key + " has no V2 handler yet; only the SQL load was done");
             return;
         }
-        result.warnings().add("handler " + key + ": " + handler.afterLoad(definition, tranId, result));
+        HandlerResult outcome = handler.afterLoad(definition, tranId);
+        result.warnings().add("handler " + key + ": " + outcome.summary());
+        result.handlerErrors().addAll(outcome.errors());
     }
 
     // ---------------------------------------------------------------------------------

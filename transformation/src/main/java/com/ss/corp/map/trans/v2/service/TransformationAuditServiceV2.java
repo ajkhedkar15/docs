@@ -155,7 +155,7 @@ public class TransformationAuditServiceV2 {
         }
     }
 
-    /** One MISSING_KEY row per rejected source row and one DUPLICATE_KEY row per duplicate key. */
+    /** One MISSING_KEY row per rejected row, one DUPLICATE_KEY row per duplicate key, plus the handler's rows. */
     private static List<ErrorRecord> errorRows(String tranId, String jobCode, RunResult result) {
         List<ErrorRecord> rows = new ArrayList<>();
         for (RunResult.RejectedRow rejected : result.rejectedRows().rows()) {
@@ -164,6 +164,10 @@ public class TransformationAuditServiceV2 {
         }
         for (String key : result.duplicateKeys().rows()) {
             rows.add(error(tranId, jobCode, "DUPLICATE_KEY", key, "Several different source rows; first one loaded", null));
+        }
+        for (RunResult.HandlerError handlerError : result.handlerErrors()) {
+            rows.add(error(tranId, jobCode, handlerError.errorType(), handlerError.businessKey(), handlerError.detail(),
+                    null));
         }
         return rows;
     }

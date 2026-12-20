@@ -15,8 +15,8 @@ CREATE TABLE aur_shared_foundational.msi_ref_est_details_g (
     business_function_id int4, key text, rrp_service_id text, critical_service_flag text, as_of_date date);
 
 INSERT INTO audit_foundational_v1.archer_legal_entities_g VALUES
- ('00123', ' State Street Bank ', 'Tier 1', 'LE-9', 'Active', 'US', '2026-12-06'),   -- older snapshot: ignored
- ('00123', ' State Street Bank ', 'Tier 1', 'LE-9', 'Active', 'US', '2026-12-07'),
+ ('00123', ' State Street Bank ', 'Tier 1', '00456 - SSGA Ltd; 00789 - Closed Co; 00123 - Self', 'Active', 'US', '2026-12-06'),   -- older snapshot: ignored
+ ('00123', ' State Street Bank ', 'Tier 1', '00456 - SSGA Ltd; 00789 - Closed Co; 00123 - Self', 'Active', 'US', '2026-12-07'),
  ('00456', 'SSGA Ltd',            '',       '',     'ACTIVE', 'GB', '2026-12-07'),
  ('00789', 'Closed Co',           'Tier 3', '',     'Inactive','IE', '2026-12-07'),  -- filtered out
  ('  ',    'No Code Ltd',         'Tier 2', '',     'Active', 'LU', '2026-12-07');   -- blank key: rejected
@@ -98,3 +98,7 @@ INSERT INTO aur_transformation.transformation_join_condition (join_id, left_colu
 INSERT INTO aur_transformation.transformation_dependency (job_code, depends_on_job_code) VALUES
  ('EST_LE_MAPPING', 'EST_MASTER_LOAD'),
  ('EST_LE_MAPPING', 'LEGAL_ENTITY_MASTER_LOAD');
+
+-- ---------- LE parent/child ----------
+UPDATE aur_transformation.transformation_job_config SET handler_key = 'le_parent_child'
+WHERE job_code = 'LEGAL_ENTITY_MASTER_LOAD';
