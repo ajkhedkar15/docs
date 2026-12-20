@@ -2,16 +2,16 @@
 -- Run BEFORE 09. On the real database these tables already exist.
 CREATE SCHEMA IF NOT EXISTS audit_foundational;
 
--- Employees: latest snapshot 2026-12-07. 103 is terminated, 104 has no EST, the 12-01 row is old.
+-- Employees (names as 'Last, First'): latest snapshot 2026-12-07. 103 is terminated, 104 has no EST, the 12-01 row is old.
 CREATE TABLE IF NOT EXISTS audit_foundational.archer_or_employee_mapping_g (
     employee_id varchar, employee_name varchar(50), employee_status varchar(50), service_id int4,
     employee_le_code int4, as_of_date varchar(50));
 TRUNCATE audit_foundational.archer_or_employee_mapping_g;
 INSERT INTO audit_foundational.archer_or_employee_mapping_g VALUES
- ('101', 'John A. Smith', 'A', 501, 1704, '2026-12-07'),
- ('102', 'Jane Doe',      'A', 501, 1704, '2026-12-07'),
- ('103', 'Bob Stone',     'T', 501, 1704, '2026-12-07'),
- ('104', 'Ann Lee',       'A', 999, 1704, '2026-12-07'),
+ ('101', 'Smith, John A.', 'A', 501, 1704, '2026-12-07'),
+ ('102', 'Doe, Jane',      'A', 501, 1704, '2026-12-07'),
+ ('103', 'Stone, Bob',     'T', 501, 1704, '2026-12-07'),
+ ('104', 'Lee, Ann',       'A', 999, 1704, '2026-12-07'),
  ('105', 'Old Row',       'A', 501, 1704, '2026-12-01');
 
 -- Applications: MCF latest row has SME 101 + SVP 102 (older row ignored); APP2 only has a terminated SME;

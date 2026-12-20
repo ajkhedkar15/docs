@@ -68,11 +68,13 @@ The demo seeds EST_MASTER_LOAD, LEGAL_ENTITY_MASTER_LOAD and EST_LE_MAPPING with
 ### Recommendation mappings (config only)
 EST to LE, Applications, Models, Third Parties and Risk Unit to Risk are plain MAPPING jobs: no handler, no Java per type.
 A new attribute type needs only config rows. Two generic features make that possible:
-- **Join normalize `LIST`** (and `NAME_LIST`): each side of the join is read as a list (one value, or values split on
-  `,` / `;`), trimmed and upper-cased, and the join matches on any shared value. A side can name several columns
-  (`business_sme_emp_id, business_authorizing_svp_emp_id`): their values form one list. `NAME_LIST` compares names on
-  first + last word (`John A. Smith` = `john smith`). The values come from the DB functions `split_list` / `name_list_keys`.
-  Each list value becomes its own row in the source CTE (column `list__<column>`), so the join is a plain `=`.
+- **Join normalize `LIST`**: each side of the join is read as a list (one value, or values split on `,` / `;`),
+  upper-cased, and the join matches on any shared value. A side can name several columns
+  (`business_sme_emp_id, business_authorizing_svp_emp_id`): their values form one list.
+  `left_format` / `right_format` say what each side holds: `VALUE` (default), `EMPLOYEE_ID`, `EMAIL`, `FIRST_LAST`
+  ("John A. Smith"), `LAST_FIRST` ("Smith, John"; list separator `;` only), `FIRST_ONLY`, `LAST_ONLY`. Names are compared
+  on first + last name, or on first / last only when one side has only that. The DB function `match_keys` does it.
+  Each key becomes its own row in the source CTE (column `list__<column>`), so the join is a plain `=`.
 - **Column transform `EVIDENCE`**: `constant_value` holds the fixed JSON (ruleCode, relationshipPath, source) and the
   engine adds `"count"` = distinct values of `source_column` behind the row (employees, or `list__risk_instances`).
   With an EVIDENCE column the rows are grouped by the business key, so each (EST, target) pair is written once.

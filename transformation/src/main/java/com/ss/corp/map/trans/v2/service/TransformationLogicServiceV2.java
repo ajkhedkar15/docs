@@ -257,12 +257,17 @@ public class TransformationLogicServiceV2 {
         String how = switch (String.valueOf(condition.getNormalize()).toUpperCase()) {
             case "TRIM", "TEXT" -> " (compared as trimmed text)";
             case "TRIM_UPPER", "TRIM_LOWER" -> " (trimmed, ignoring case)";
-            case "LIST" -> " (each side read as a list split on ',' or ';', ignoring case; any shared value matches)";
-            case "NAME_LIST" -> " (each side read as a list of names; matched on first + last name, ignoring case)";
+            case "LIST" -> " (each side read as a list, left as " + format(condition.getLeftFormat()) + ", right as "
+                    + format(condition.getRightFormat()) + ", ignoring case; any shared value matches)";
             default -> "";
         };
         return join.getLeftAlias() + "." + condition.getLeftColumn() + " = " + join.getRightAlias() + "."
                 + condition.getRightColumn() + how;
+    }
+
+    /** left_format / right_format in words; blank means VALUE. */
+    private static String format(String format) {
+        return format == null || format.isBlank() ? "VALUE" : format.trim().toUpperCase();
     }
 
     /** How a column value is built, from column_config.transform. */

@@ -9,6 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import com.ss.corp.map.trans.v2.engine.SqlExpressions.MatchFormat;
 import com.ss.corp.map.trans.v2.engine.SqlExpressions.Normalize;
 import com.ss.corp.map.trans.v2.engine.SqlExpressions.Transform;
 import com.ss.corp.map.trans.v2.entity.ColumnConfig;
@@ -102,7 +103,7 @@ final class SqlPartsBuilder {
     }
 
     /**
-     * For each LIST / NAME_LIST join condition on this source: one row per list value, in a column such as
+     * For each LIST join condition on this source: one row per list value, in a column such as
      * {@code list__risk_instances} (see {@link #listColumn}). A row with an empty list is kept (value NULL), so
      * LEFT JOINs still work. The join then compares these value columns with a plain "=", which PostgreSQL can hash.
      */
@@ -111,13 +112,18 @@ final class SqlPartsBuilder {
         for (JoinConfig join : definition.joins()) {
             for (JoinCondition condition : definition.conditionsOf(join)) {
                 Normalize normalize = SqlExpressions.parse(Normalize.class, condition.getNormalize(), "join normalize");
-                String side = JobDefinition.alias(join.getLeftAlias()).equals(alias) ? condition.getLeftColumn()
-                        : JobDefinition.alias(join.getRightAlias()).equals(alias) ? condition.getRightColumn() : null;
-                if (normalize.isList() && side != null) {
-                    // side may name several columns ("sme_id, svp_id"): their values form one list
-                    List<String> columns = splitNames(side).stream().map(column -> "t." + Sql.quote(column)).toList();
-                    lists.put(listColumn(side, normalize), SqlExpressions.listValues(columns, normalize));
+                boolean isLeft = JobDefinition.alias(join.getLeftAlias()).equals(alias);
+                boolean isRight = JobDefinition.alias(join.getRightAlias()).equals(alias);
+                if (normalize != Normalize.LIST || !(isLeft || isRight)) {
+                    continue;
                 }
+                MatchFormat left = SqlExpressions.format(condition.getLeftFormat());
+                MatchFormat right = SqlExpressions.format(condition.getRightFormat());
+                String side = isLeft ? condition.getLeftColumn() : condition.getRightColumn();
+                // side may name several columns ("sme_id, svp_id"): their values form one list
+                List<String> columns = splitNames(side).stream().map(column -> "t." + Sql.quote(column)).toList();
+                lists.put(listColumn(side),
+                        SqlExpressions.listValues(columns, isLeft ? left : right, MatchFormat.matchOn(left, right)));
             }
         }
         if (lists.isEmpty()) {
@@ -135,12 +141,11 @@ final class SqlPartsBuilder {
     }
 
     /**
-     * Name of the value column a LIST join condition adds to its source: "list__" (or "names__" for NAME_LIST)
-     * plus the column name(s), e.g. list__risk_instances. An EVIDENCE column can count it.
+     * Name of the value column a LIST join condition adds to its source: "list__" plus the column name(s),
+     * e.g. list__risk_instances. An EVIDENCE column can count it.
      */
-    private static String listColumn(String columns, Normalize normalize) {
-        String prefix = normalize == Normalize.NAME_LIST ? "names__" : "list__";
-        return prefix + String.join("__", splitNames(columns));
+    private static String listColumn(String columns) {
+        return "list__" + String.join("__", splitNames(columns));
     }
 
     /** "a, b" -> [a, b]: a join condition column may name several columns. */
@@ -182,10 +187,10 @@ final class SqlPartsBuilder {
         List<String> conditions = new ArrayList<>();
         for (JoinCondition condition : definition.conditionsOf(join)) {
             Normalize normalize = SqlExpressions.parse(Normalize.class, condition.getNormalize(), "join normalize");
-            if (normalize.isList()) {
+            if (normalize == Normalize.LIST) {
                 // each source carries its list values in a list__<column> column (see withListValues)
-                String left = Sql.quote(listColumn(condition.getLeftColumn(), normalize));
-                String right = Sql.quote(listColumn(condition.getRightColumn(), normalize));
+                String left = Sql.quote(listColumn(condition.getLeftColumn()));
+                String right = Sql.quote(listColumn(condition.getRightColumn()));
                 conditions.add(JobDefinition.alias(join.getLeftAlias()) + "." + left + " = "
                         + JobDefinition.alias(join.getRightAlias()) + "." + right);
                 continue;

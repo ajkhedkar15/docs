@@ -9,41 +9,63 @@
 --   RISK_UNIT_RISK_MAPPING    Risk Unit -> shared risk instances -> L3 Risk
 --
 -- Two generic features do all the work:
---   1. join_condition.normalize = LIST (or NAME_LIST): each side is read as a list ("a, b; c" or one value),
---      split into values, and the join matches on any shared value. Every join below uses it, so a column
---      can hold one value today and a comma list tomorrow without a change.
+--   1. join_condition.normalize = LIST: each side is read as a list ("a, b; c" or one value), split into
+--      values, and the join matches on any shared value. Every join below uses it, so a column can hold one
+--      value today and a comma list tomorrow without a change. left_format / right_format say what each side
+--      holds: VALUE, EMPLOYEE_ID, EMAIL, FIRST_LAST, LAST_FIRST, FIRST_ONLY or LAST_ONLY.
 --   2. column_config.transform = EVIDENCE: constant_value holds the fixed JSON (ruleCode, relationshipPath,
 --      source) and the engine adds "count" = distinct values of source_column behind each row.
 --      The rows are grouped by business_key_column, so each (EST, target) pair is written once.
 -- Rule for every attribute source: latest row per key (latest_mode PER_KEY_LATEST on as_of_date).
 -- =====================================================================================================
 
--- ---------- 1. Two small DB functions used by LIST / NAME_LIST ----------
+-- ---------- 1. One DB function used by LIST joins ----------
 
--- "a, b; c" -> {A,B,C}: split on ',' or ';', trimmed, upper-cased, blanks and duplicates removed.
-CREATE OR REPLACE FUNCTION aur_transformation.split_list(value text)
+-- match_keys(value, format, match_on): the keys one side of a LIST join is matched on.
+--   VALUE / EMPLOYEE_ID / EMAIL : split on ',' or ';', trimmed, upper-cased       ('101; 102' -> {101,102})
+--   FIRST_LAST                  : 'John A. Smith, Jane Doe' -> {JOHN SMITH, JANE DOE} (middle names ignored)
+--   LAST_FIRST                  : 'Smith, John A.; Doe, Jane' -> {JOHN SMITH, JANE DOE} (list separator is ';' only)
+--   FIRST_ONLY / LAST_ONLY      : the column holds just a first / last name
+-- match_on (chosen by the engine from both sides' formats): FULL = first + last, FIRST or LAST only.
+CREATE OR REPLACE FUNCTION aur_transformation.match_keys(value text, format text, match_on text)
 RETURNS text[] LANGUAGE sql IMMUTABLE AS $$
-    SELECT COALESCE(array_agg(DISTINCT UPPER(TRIM(part))), '{}')
-    FROM regexp_split_to_table(COALESCE(value, ''), '[,;]') AS part
-    WHERE TRIM(part) <> ''
-$$;
-
--- "John A. Smith, Jane Doe" -> {JOHN SMITH, JANE DOE}: each name becomes first + last word,
--- upper-cased, dots removed, so middle names and initials are ignored. A single word stays as it is.
-CREATE OR REPLACE FUNCTION aur_transformation.name_list_keys(value text)
-RETURNS text[] LANGUAGE sql IMMUTABLE AS $$
-    SELECT COALESCE(array_agg(DISTINCT CASE WHEN cardinality(w) = 1 THEN w[1] ELSE w[1] || ' ' || w[cardinality(w)] END), '{}')
-    FROM (SELECT regexp_split_to_array(TRIM(regexp_replace(UPPER(REPLACE(part, '.', '')), '\s+', ' ', 'g')), ' ') AS w
-          FROM regexp_split_to_table(COALESCE(value, ''), '[,;]') AS part
-          WHERE TRIM(part) <> '') names
+    SELECT COALESCE(array_agg(DISTINCT k) FILTER (WHERE k <> ''), '{}')
+    FROM (
+        SELECT CASE
+                   WHEN format NOT IN ('FIRST_LAST', 'LAST_FIRST', 'FIRST_ONLY', 'LAST_ONLY') THEN item
+                   WHEN match_on = 'FIRST' THEN first_name
+                   WHEN match_on = 'LAST' THEN last_name
+                   ELSE first_name || ' ' || last_name
+               END AS k
+        FROM (
+            SELECT item,
+                   CASE format WHEN 'LAST_FIRST' THEN split_part(TRIM(split_part(item, ',', 2)), ' ', 1)
+                               WHEN 'LAST_ONLY' THEN NULL
+                               ELSE split_part(item, ' ', 1) END AS first_name,
+                   CASE format WHEN 'LAST_FIRST' THEN TRIM(split_part(item, ',', 1))
+                               WHEN 'FIRST_ONLY' THEN NULL
+                               ELSE regexp_replace(item, '^.* ', '') END AS last_name
+            FROM (SELECT TRIM(regexp_replace(UPPER(REPLACE(part, '.', '')), '\s+', ' ', 'g')) AS item
+                  FROM regexp_split_to_table(COALESCE(value, ''),
+                                             CASE WHEN format = 'LAST_FIRST' THEN ';' ELSE '[,;]' END) AS part) parts
+            WHERE item <> ''
+        ) names
+    ) keys
 $$;
 
 -- ---------- 2. Allow the new config values ----------
 
+-- left_format / right_format: what each side of a LIST join holds (NULL = VALUE).
 ALTER TABLE aur_transformation.transformation_join_condition
+    ADD COLUMN IF NOT EXISTS left_format  varchar(20) NULL,
+    ADD COLUMN IF NOT EXISTS right_format varchar(20) NULL,
     DROP CONSTRAINT IF EXISTS transformation_join_condition_normalize_check,
     ADD CONSTRAINT transformation_join_condition_normalize_check
-        CHECK ("normalize" IN ('NONE', 'TRIM', 'TRIM_UPPER', 'TRIM_LOWER', 'TEXT', 'LIST', 'NAME_LIST'));
+        CHECK ("normalize" IN ('NONE', 'TRIM', 'TRIM_UPPER', 'TRIM_LOWER', 'TEXT', 'LIST')),
+    DROP CONSTRAINT IF EXISTS ck_join_condition_format,
+    ADD CONSTRAINT ck_join_condition_format CHECK (
+        COALESCE(left_format, 'VALUE') IN ('VALUE', 'EMPLOYEE_ID', 'EMAIL', 'FIRST_LAST', 'LAST_FIRST', 'FIRST_ONLY', 'LAST_ONLY')
+        AND COALESCE(right_format, 'VALUE') IN ('VALUE', 'EMPLOYEE_ID', 'EMAIL', 'FIRST_LAST', 'LAST_FIRST', 'FIRST_ONLY', 'LAST_ONLY'));
 
 ALTER TABLE aur_transformation.transformation_column_config
     DROP CONSTRAINT IF EXISTS transformation_column_config_transform_check,
@@ -117,9 +139,13 @@ SELECT setval(pg_get_serial_sequence('aur_transformation.transformation_join_con
 SELECT setval(pg_get_serial_sequence('aur_transformation.transformation_filter_config', 'id'), (SELECT COALESCE(MAX(id), 0) + 1 FROM aur_transformation.transformation_filter_config), false);
 SELECT setval(pg_get_serial_sequence('aur_transformation.transformation_column_config', 'id'), (SELECT COALESCE(MAX(id), 0) + 1 FROM aur_transformation.transformation_column_config), false);
 
--- Start clean for the 4 new jobs (child config rows go with ON DELETE CASCADE).
-DELETE FROM aur_transformation.transformation_job_config
-WHERE job_code IN ('EST_APPLICATION_MAPPING', 'EST_MODEL_MAPPING', 'EST_THIRD_PARTY_MAPPING', 'RISK_UNIT_RISK_MAPPING');
+-- Start clean for the 4 new jobs: children first (join conditions go with their joins).
+DELETE FROM aur_transformation.transformation_join_config WHERE job_code IN ('EST_APPLICATION_MAPPING', 'EST_MODEL_MAPPING', 'EST_THIRD_PARTY_MAPPING', 'RISK_UNIT_RISK_MAPPING');
+DELETE FROM aur_transformation.transformation_column_config WHERE job_code IN ('EST_APPLICATION_MAPPING', 'EST_MODEL_MAPPING', 'EST_THIRD_PARTY_MAPPING', 'RISK_UNIT_RISK_MAPPING');
+DELETE FROM aur_transformation.transformation_filter_config WHERE job_code IN ('EST_APPLICATION_MAPPING', 'EST_MODEL_MAPPING', 'EST_THIRD_PARTY_MAPPING', 'RISK_UNIT_RISK_MAPPING');
+DELETE FROM aur_transformation.transformation_dependency WHERE job_code IN ('EST_APPLICATION_MAPPING', 'EST_MODEL_MAPPING', 'EST_THIRD_PARTY_MAPPING', 'RISK_UNIT_RISK_MAPPING');
+DELETE FROM aur_transformation.transformation_source_config WHERE job_code IN ('EST_APPLICATION_MAPPING', 'EST_MODEL_MAPPING', 'EST_THIRD_PARTY_MAPPING', 'RISK_UNIT_RISK_MAPPING');
+DELETE FROM aur_transformation.transformation_job_config WHERE job_code IN ('EST_APPLICATION_MAPPING', 'EST_MODEL_MAPPING', 'EST_THIRD_PARTY_MAPPING', 'RISK_UNIT_RISK_MAPPING');
 
 INSERT INTO aur_transformation.transformation_job_config
  (job_code, module_code, entity_type, job_type, target_schema, target_table, business_key_column, load_mode, max_drop_percent, enabled)
@@ -177,22 +203,24 @@ INSERT INTO aur_transformation.transformation_join_config (job_code, join_ordina
  ('RISK_UNIT_RISK_MAPPING',  2, 'RUS',   'RTX',  'INNER'),
  ('RISK_UNIT_RISK_MAPPING',  3, 'RTX',   'RISK', 'INNER');
 
-INSERT INTO aur_transformation.transformation_join_condition (join_id, left_column, right_column, normalize)
-SELECT j.id, v.left_column, v.right_column, v.normalize
+-- left_format / right_format say what each side holds. Change one value when a source improves,
+-- e.g. model_owners FIRST_LAST -> EMPLOYEE_ID once RMG has owner ids.
+INSERT INTO aur_transformation.transformation_join_condition (join_id, left_column, right_column, normalize, left_format, right_format)
+SELECT j.id, v.left_column, v.right_column, 'LIST', v.left_format, v.right_format
 FROM (VALUES
- ('EST_APPLICATION_MAPPING', 1, 'app_code',            'application_code',                                   'LIST'),
- ('EST_APPLICATION_MAPPING', 2, 'business_sme_emp_id, business_authorizing_svp_emp_id', 'employee_id',       'LIST'),
- ('EST_APPLICATION_MAPPING', 3, 'service_id',          'est_service_id',                                     'LIST'),
- ('EST_MODEL_MAPPING',       1, 'model_id',            'model_id',                                           'LIST'),
- ('EST_MODEL_MAPPING',       2, 'model_owners',        'employee_name',                                      'NAME_LIST'),
- ('EST_MODEL_MAPPING',       3, 'service_id',          'est_service_id',                                     'LIST'),
- ('EST_THIRD_PARTY_MAPPING', 1, 'trpm_id',             'engagement_id',                                      'LIST'),
- ('EST_THIRD_PARTY_MAPPING', 2, 'engagement_manager_id', 'employee_id',                                      'LIST'),
- ('EST_THIRD_PARTY_MAPPING', 3, 'service_id',          'est_service_id',                                     'LIST'),
- ('RISK_UNIT_RISK_MAPPING',  1, 'risk_unit_code',      'risk_unit_level_3_id',                               'LIST'),
- ('RISK_UNIT_RISK_MAPPING',  2, 'risk_instances',      'risk_instances',                                     'LIST'),
- ('RISK_UNIT_RISK_MAPPING',  3, 'risk_taxonomy_id',    'risk_code',                                          'LIST')
-) AS v(job_code, join_ordinal, left_column, right_column, normalize)
+ ('EST_APPLICATION_MAPPING', 1, 'app_code',              'application_code',     'VALUE',       'VALUE'),
+ ('EST_APPLICATION_MAPPING', 2, 'business_sme_emp_id, business_authorizing_svp_emp_id', 'employee_id', 'EMPLOYEE_ID', 'EMPLOYEE_ID'),
+ ('EST_APPLICATION_MAPPING', 3, 'service_id',            'est_service_id',       'VALUE',       'VALUE'),
+ ('EST_MODEL_MAPPING',       1, 'model_id',              'model_id',             'VALUE',       'VALUE'),
+ ('EST_MODEL_MAPPING',       2, 'model_owners',          'employee_name',        'FIRST_LAST',  'LAST_FIRST'),  -- check employee_name format
+ ('EST_MODEL_MAPPING',       3, 'service_id',            'est_service_id',       'VALUE',       'VALUE'),
+ ('EST_THIRD_PARTY_MAPPING', 1, 'trpm_id',               'engagement_id',        'VALUE',       'VALUE'),
+ ('EST_THIRD_PARTY_MAPPING', 2, 'engagement_manager_id', 'employee_id',          'EMPLOYEE_ID', 'EMPLOYEE_ID'),
+ ('EST_THIRD_PARTY_MAPPING', 3, 'service_id',            'est_service_id',       'VALUE',       'VALUE'),
+ ('RISK_UNIT_RISK_MAPPING',  1, 'risk_unit_code',        'risk_unit_level_3_id', 'VALUE',       'VALUE'),
+ ('RISK_UNIT_RISK_MAPPING',  2, 'risk_instances',        'risk_instances',       'VALUE',       'VALUE'),
+ ('RISK_UNIT_RISK_MAPPING',  3, 'risk_taxonomy_id',      'risk_code',            'VALUE',       'VALUE')
+) AS v(job_code, join_ordinal, left_column, right_column, left_format, right_format)
 JOIN aur_transformation.transformation_join_config j ON j.job_code = v.job_code AND j.join_ordinal = v.join_ordinal;
 
 -- Filters: active masters and ESTs, active employees.

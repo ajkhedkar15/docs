@@ -20,15 +20,24 @@ final class SqlExpressions {
     enum FilterOp { EQ, NE, LIKE, IN, NOT_IN, IS_NULL, IS_NOT_NULL, IS_BLANK, IS_NOT_BLANK }
 
     /**
-     * How a join condition compares its two columns. LIST and NAME_LIST read each side as a list
-     * ("a, b; c" or a single value) and match when the two lists share a value.
+     * How a join condition compares its two columns. LIST reads each side as a list ("a, b; c" or a single
+     * value) in its {@link MatchFormat} and matches when the two sides share a value.
      */
-    enum Normalize {
-        NONE, TRIM, TRIM_UPPER, TRIM_LOWER, TEXT, LIST, NAME_LIST;
+    enum Normalize { NONE, TRIM, TRIM_UPPER, TRIM_LOWER, TEXT, LIST }
 
-        /** True for LIST and NAME_LIST: both sides are split into values before they are compared. */
-        boolean isList() {
-            return this == LIST || this == NAME_LIST;
+    /** LIST: what one side holds. Names are compared on first + last name (or first / last only). */
+    enum MatchFormat {
+        VALUE, EMPLOYEE_ID, EMAIL, FIRST_LAST, LAST_FIRST, FIRST_ONLY, LAST_ONLY;
+
+        /**
+         * Which part of a name both sides can compare: FIRST when either side has first names only, LAST when
+         * either has last names only, otherwise FULL (first + last). Ignored for ids, emails and values.
+         */
+        static String matchOn(MatchFormat left, MatchFormat right) {
+            if (left == FIRST_ONLY || right == FIRST_ONLY) {
+                return "FIRST";
+            }
+            return left == LAST_ONLY || right == LAST_ONLY ? "LAST" : "FULL";
         }
     }
 
@@ -88,20 +97,25 @@ final class SqlExpressions {
             case TRIM, TEXT -> "TRIM(" + column + "::text)";
             case TRIM_UPPER -> "UPPER(TRIM(" + column + "::text))";
             case TRIM_LOWER -> "LOWER(TRIM(" + column + "::text))";
-            case LIST, NAME_LIST -> throw new IllegalStateException(normalize + " is matched with listValues()");
+            case LIST -> throw new IllegalStateException("LIST is matched with listValues()");
         };
     }
 
     /**
-     * LIST / NAME_LIST: one row per value of the given columns, e.g.
-     * {@code unnest("aur_transformation"."split_list"(concat_ws(',', t."a", t."b")))}.
-     * The DB functions trim, upper-case and de-duplicate the values; name_list_keys also turns
-     * "John A. Smith" into "JOHN SMITH" so names match on first + last name.
+     * LIST: one row per key of the given columns, e.g.
+     * {@code unnest("aur_transformation"."match_keys"(concat_ws(';', t."a", t."b"), 'LAST_FIRST', 'FULL'))}.
+     * The DB function splits the list, upper-cases each value and, for names, keeps first + last name.
+     * Several columns are joined with ';' because a LAST_FIRST name has a comma inside it.
      */
-    static String listValues(List<String> columns, Normalize normalize) {
-        String function = normalize == Normalize.NAME_LIST ? Tables.NAME_LIST_FUNCTION : Tables.SPLIT_LIST_FUNCTION;
+    static String listValues(List<String> columns, MatchFormat format, String matchOn) {
         List<String> texts = columns.stream().map(column -> column + "::text").toList();
-        return "unnest(" + Sql.table(Tables.SCHEMA, function) + "(concat_ws(',', " + String.join(", ", texts) + ")))";
+        return "unnest(" + Sql.table(Tables.SCHEMA, Tables.MATCH_KEYS_FUNCTION) + "(concat_ws(';', "
+                + String.join(", ", texts) + "), '" + format + "', '" + matchOn + "'))";
+    }
+
+    /** left_format / right_format of a LIST condition; blank means VALUE. */
+    static MatchFormat format(String value) {
+        return value == null || value.isBlank() ? MatchFormat.VALUE : parse(MatchFormat.class, value, "match format");
     }
 
     /** One filter_config row as a WHERE predicate. Filter values are bound into {@code params}, never inlined. */

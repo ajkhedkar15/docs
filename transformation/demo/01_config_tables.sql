@@ -181,13 +181,15 @@ CREATE TABLE IF NOT EXISTS aur_transformation.transformation_join_condition (
     left_column   varchar(63)    NOT NULL,
     right_column  varchar(63)    NOT NULL,
     "normalize"   varchar(20)    NOT NULL DEFAULT 'NONE',
+    left_format   varchar(20)    NULL,  -- LIST only: VALUE, EMPLOYEE_ID, EMAIL, FIRST_LAST, LAST_FIRST, FIRST_ONLY, LAST_ONLY
+    right_format  varchar(20)    NULL,
     description   varchar(1000)  NULL,
     updated_by    varchar(100)   NULL,
     updated_at    timestamptz    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT transformation_join_condition_pkey PRIMARY KEY (id),
     CONSTRAINT uq_transformation_join_condition_pair UNIQUE (join_id, left_column, right_column),
     CONSTRAINT transformation_join_condition_normalize_check
-        CHECK ("normalize" IN ('NONE', 'TRIM', 'TRIM_UPPER', 'TRIM_LOWER', 'TEXT', 'LIST', 'NAME_LIST')),
+        CHECK ("normalize" IN ('NONE', 'TRIM', 'TRIM_UPPER', 'TRIM_LOWER', 'TEXT', 'LIST')),
     CONSTRAINT transformation_join_condition_join_id_fkey FOREIGN KEY (join_id)
         REFERENCES aur_transformation.transformation_join_config (id) ON DELETE CASCADE
 );
