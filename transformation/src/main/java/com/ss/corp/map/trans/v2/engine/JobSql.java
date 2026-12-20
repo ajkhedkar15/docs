@@ -1,6 +1,7 @@
 package com.ss.corp.map.trans.v2.engine;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -58,6 +59,21 @@ public class JobSql {
     }
 
     /**
+     * For load_mode HANDLER: the WITH clause that defines {@code src}, the source rows after filters and column
+     * config (one row per business key, columns named by target_column). A handler appends its own SELECT to it.
+     */
+    public SqlStatement sourceRows(JobDefinition definition) {
+        SqlParts parts = SqlPartsBuilder.build(definition);
+        String sql = Sql.fill("""
+                WITH {sources},
+                {src}
+                """,
+                "sources", parts.sourceCtes(),
+                "src", firstRowPerKey(parts));
+        return new SqlStatement(sql, parts.params());
+    }
+
+    /**
      * The load: one INSERT ... SELECT that writes every row and returns its own counts.
      * {@code prev} is the target before the statement; comparing it with {@code loaded} gives
      * inserted / updated / unchanged / reactivated. FULL_RELOAD has no ON CONFLICT (the target was emptied first).
@@ -89,9 +105,11 @@ public class JobSql {
     public SqlStatement duplicateKeys(JobDefinition definition) {
         SqlParts parts = SqlPartsBuilder.build(definition);
         List<String> mapped = new ArrayList<>();
-        for (String expression : parts.columns().values()) {
-            mapped.add(expression + " AS c" + mapped.size());
-        }
+        parts.columns().forEach((target, expression) -> {
+            if (!parts.evidenceColumns().contains(target)) { // evidence is an aggregate, not a row value
+                mapped.add(expression + " AS c" + mapped.size());
+            }
+        });
         List<String> rankOrder = parts.orderBy().subList(parts.keyExprs().size(), parts.orderBy().size());
         String sql = Sql.fill("""
                 WITH {sources},
@@ -146,13 +164,23 @@ public class JobSql {
         return new SqlStatement(sql, Map.of());
     }
 
-    /** SYNC: set inactive every active row this run did not write. Rows are never deleted. */
+    /**
+     * SYNC: set inactive every active row this run did not write. Rows are never deleted.
+     * When the job has inactive_status_column, that column is set to inactive_status_value too (e.g. ae_status).
+     */
     public SqlStatement deactivateMissingRows(JobConfig job, String tranId) {
+        Map<String, Object> params = new HashMap<>(Map.of(TRAN_ID_PARAM, tranId));
+        String status = "";
+        if (job.getInactiveStatusColumn() != null && !job.getInactiveStatusColumn().isBlank()) {
+            status = ", " + Sql.quote(job.getInactiveStatusColumn().trim()) + " = :inactiveStatus";
+            params.put("inactiveStatus", job.getInactiveStatusValue());
+        }
         String sql = Sql.fill("""
-                UPDATE {target} SET {active} = FALSE, "deactivated_on" = (NOW() AT TIME ZONE 'UTC')
+                UPDATE {target} SET {active} = FALSE, "deactivated_on" = (NOW() AT TIME ZONE 'UTC'){status}
                 WHERE {active} AND "transformation_id" IS DISTINCT FROM :{param}""",
-                "target", targetTable(job), "active", Sql.quote(activeColumn(job)), "param", TRAN_ID_PARAM);
-        return new SqlStatement(sql, Map.of(TRAN_ID_PARAM, tranId));
+                "target", targetTable(job), "active", Sql.quote(activeColumn(job)), "status", status,
+                "param", TRAN_ID_PARAM);
+        return new SqlStatement(sql, params);
     }
 
     /** FULL_RELOAD: empty the target first. DELETE, not TRUNCATE, because other tables reference masters by FK. */
@@ -160,9 +188,9 @@ public class JobSql {
         return new SqlStatement("DELETE FROM " + targetTable(job), Map.of());
     }
 
-    /** Masters use is_active, mapping tables use active_flag. */
+    /** Every target (master and mapping) marks current rows with is_active; deactivated_on says when it went false. */
     static String activeColumn(JobConfig job) {
-        return "MAPPING".equalsIgnoreCase(job.getJobType()) ? "active_flag" : "is_active";
+        return "is_active";
     }
 
     // ---------------------------------------------------------------------------------
@@ -171,6 +199,9 @@ public class JobSql {
 
     /** {@code src}: exactly one row per business key (the first by key, then latest_row_order). */
     private static String firstRowPerKey(SqlParts parts) {
+        if (!parts.evidenceColumns().isEmpty()) {
+            return groupedPerKey(parts);
+        }
         List<String> select = new ArrayList<>();
         parts.columns().forEach((target, expression) -> select.add(expression + " AS " + Sql.quote(target)));
         return Sql.fill("""
@@ -182,6 +213,30 @@ public class JobSql {
                 )""",
                 "keys", parts.keyList(), "select", String.join(", ", select), "relation", parts.relation(),
                 "loadable", parts.loadableCondition(), "orderBy", String.join(", ", parts.orderBy()));
+    }
+
+    /**
+     * {@code src} for jobs with an EVIDENCE column (mappings): GROUP BY the business key, so the evidence can count
+     * the rows behind each pair. Other non-key columns take the value of the first row, as without evidence.
+     */
+    private static String groupedPerKey(SqlParts parts) {
+        List<String> rankOrder = parts.orderBy().subList(parts.keyExprs().size(), parts.orderBy().size());
+        String order = rankOrder.isEmpty() ? "" : " ORDER BY " + String.join(", ", rankOrder);
+        List<String> select = new ArrayList<>();
+        parts.columns().forEach((target, expression) -> {
+            boolean plain = parts.keyColumns().contains(target) || parts.evidenceColumns().contains(target);
+            String value = plain ? expression : "(array_agg(" + expression + order + "))[1]";
+            select.add(value + " AS " + Sql.quote(target));
+        });
+        return Sql.fill("""
+                src AS (
+                    SELECT {select}
+                    FROM {relation}
+                    WHERE {loadable}
+                    GROUP BY {keys}
+                )""",
+                "select", String.join(", ", select), "relation", parts.relation(),
+                "loadable", parts.loadableCondition(), "keys", parts.keyList());
     }
 
     /** Data columns plus the 4 columns the engine manages. */

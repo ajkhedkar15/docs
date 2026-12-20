@@ -49,7 +49,7 @@ public class JobConfig {
     @Column(name = "latest_row_order")
     private String latestRowOrder;
 
-    /** SYNC, UPSERT or FULL_RELOAD. */
+    /** SYNC, UPSERT, FULL_RELOAD, or HANDLER (the job's handler writes the target; the engine only reads the source). */
     @Column(name = "load_mode")
     private String loadMode;
 
@@ -65,6 +65,14 @@ public class JobConfig {
     /** Optional extra step after the SQL load. Null for plain jobs. */
     @Column(name = "handler_key")
     private String handlerKey;
+
+    /** Optional: a status column SYNC also sets when it deactivates a row, e.g. ae_status. */
+    @Column(name = "inactive_status_column")
+    private String inactiveStatusColumn;
+
+    /** The value written to inactive_status_column, e.g. Inactive. */
+    @Column(name = "inactive_status_value")
+    private String inactiveStatusValue;
 
     @Column(name = "config_version")
     private Integer configVersion;

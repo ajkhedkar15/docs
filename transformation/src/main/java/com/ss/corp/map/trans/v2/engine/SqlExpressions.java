@@ -6,6 +6,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import com.ss.corp.map.trans.v2.entity.FilterConfig;
+import com.ss.corp.map.trans.v2.entity.Tables;
 import com.ss.corp.map.trans.v2.exception.TransformationException;
 
 /**
@@ -14,16 +15,39 @@ import com.ss.corp.map.trans.v2.exception.TransformationException;
  */
 final class SqlExpressions {
 
-    enum Transform { DIRECT, TRIM, NULLIF_EMPTY, UPPER, LOWER, REMOVE_COMMAS, YES_NO, CONSTANT, NOT_BLANK }
+    enum Transform { DIRECT, TRIM, NULLIF_EMPTY, UPPER, LOWER, REMOVE_COMMAS, YES_NO, CONSTANT, NOT_BLANK, SPLIT_ARRAY, FALLBACK, EVIDENCE }
 
     enum FilterOp { EQ, NE, LIKE, IN, NOT_IN, IS_NULL, IS_NOT_NULL, IS_BLANK, IS_NOT_BLANK }
 
-    enum Normalize { NONE, TRIM, TRIM_UPPER, TRIM_LOWER, TEXT }
+    /**
+     * How a join condition compares its two columns. LIST reads each side as a list ("a, b; c" or a single
+     * value) in its {@link MatchFormat} and matches when the two sides share a value.
+     */
+    enum Normalize { NONE, TRIM, TRIM_UPPER, TRIM_LOWER, TEXT, LIST }
+
+    /** LIST: what one side holds. Names are compared on first + last name (or first / last only). */
+    enum MatchFormat {
+        VALUE, EMPLOYEE_ID, EMAIL, FIRST_LAST, LAST_FIRST, FIRST_ONLY, LAST_ONLY;
+
+        /**
+         * Which part of a name both sides can compare: FIRST when either side has first names only, LAST when
+         * either has last names only, otherwise FULL (first + last). Ignored for ids, emails and values.
+         */
+        static String matchOn(MatchFormat left, MatchFormat right) {
+            if (left == FIRST_ONLY || right == FIRST_ONLY) {
+                return "FIRST";
+            }
+            return left == LAST_ONLY || right == LAST_ONLY ? "LAST" : "FULL";
+        }
+    }
 
     private SqlExpressions() {
     }
 
-    /** column_config.transform applied to a column. CONSTANT is not handled here (it is a bound parameter). */
+    /**
+     * column_config.transform applied to a column. CONSTANT (a bound parameter) and FALLBACK (needs a second
+     * column, see {@link #fallback}) are not handled here.
+     */
     static String transform(String column, Transform transform) {
         String text = column + "::text";
         return switch (transform) {
@@ -35,8 +59,25 @@ final class SqlExpressions {
             case REMOVE_COMMAS -> "REPLACE(TRIM(" + text + "), ',', '')";
             case YES_NO -> "CASE WHEN UPPER(TRIM(" + text + ")) = 'YES' THEN 'Yes' ELSE 'No' END";
             case NOT_BLANK -> "(NULLIF(TRIM(" + text + "), '') IS NOT NULL)";
+            case SPLIT_ARRAY -> "ARRAY(SELECT TRIM(part) FROM unnest(string_to_array(" + text + ", ',')) AS part"
+                    + " WHERE NULLIF(TRIM(part), '') IS NOT NULL)";
             case CONSTANT -> throw new IllegalStateException("CONSTANT is a bound parameter");
+            case FALLBACK -> throw new IllegalStateException("FALLBACK needs a second column: use fallback()");
+            case EVIDENCE -> throw new IllegalStateException("EVIDENCE is an aggregate: use evidence()");
         };
+    }
+
+    /**
+     * EVIDENCE: the JSON from constant_value plus "count" = how many distinct values of the column
+     * (e.g. employee ids) are behind the row. Only valid when the rows are grouped by the business key.
+     */
+    static String evidence(String param, String column) {
+        return "(CAST(:" + param + " AS jsonb) || jsonb_build_object('count', COUNT(DISTINCT " + column + "::text)))";
+    }
+
+    /** FALLBACK: the trimmed column, or the trimmed fallback column when the first one is blank. */
+    static String fallback(String column, String fallbackColumn) {
+        return "COALESCE(NULLIF(TRIM(" + column + "::text), ''), NULLIF(TRIM(" + fallbackColumn + "::text), ''))";
     }
 
     /** True when a business key value is present. Rows failing this are rejected and reported. */
@@ -56,7 +97,25 @@ final class SqlExpressions {
             case TRIM, TEXT -> "TRIM(" + column + "::text)";
             case TRIM_UPPER -> "UPPER(TRIM(" + column + "::text))";
             case TRIM_LOWER -> "LOWER(TRIM(" + column + "::text))";
+            case LIST -> throw new IllegalStateException("LIST is matched with listValues()");
         };
+    }
+
+    /**
+     * LIST: one row per key of the given columns, e.g.
+     * {@code unnest("aur_transformation"."match_keys"(concat_ws(';', t."a", t."b"), 'LAST_FIRST', 'FULL'))}.
+     * The DB function splits the list, upper-cases each value and, for names, keeps first + last name.
+     * Several columns are joined with ';' because a LAST_FIRST name has a comma inside it.
+     */
+    static String listValues(List<String> columns, MatchFormat format, String matchOn) {
+        List<String> texts = columns.stream().map(column -> column + "::text").toList();
+        return "unnest(" + Sql.table(Tables.SCHEMA, Tables.MATCH_KEYS_FUNCTION) + "(concat_ws(';', "
+                + String.join(", ", texts) + "), '" + format + "', '" + matchOn + "'))";
+    }
+
+    /** left_format / right_format of a LIST condition; blank means VALUE. */
+    static MatchFormat format(String value) {
+        return value == null || value.isBlank() ? MatchFormat.VALUE : parse(MatchFormat.class, value, "match format");
     }
 
     /** One filter_config row as a WHERE predicate. Filter values are bound into {@code params}, never inlined. */

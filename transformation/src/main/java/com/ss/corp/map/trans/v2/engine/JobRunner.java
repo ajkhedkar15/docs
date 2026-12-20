@@ -18,6 +18,7 @@ import com.ss.corp.map.trans.v2.entity.JobConfig;
 import com.ss.corp.map.trans.v2.entity.SourceConfig;
 import com.ss.corp.map.trans.v2.exception.TransformationException;
 import com.ss.corp.map.trans.v2.exception.TransformationException.Type;
+import com.ss.corp.map.trans.v2.handler.HandlerResult;
 import com.ss.corp.map.trans.v2.handler.JobHandler;
 import com.ss.corp.map.trans.v2.handler.JobHandlerRegistry;
 import com.ss.corp.map.trans.v2.model.JobDefinition;
@@ -63,10 +64,17 @@ public class JobRunner {
         });
     }
 
-    /** The steps of a run, in order. Each step is one small method below. */
+    /**
+     * The steps of a run, in order. Each step is one small method below.
+     * KEEP IN SYNC with TransformationLogicServiceV2.steps: it explains these steps in plain English
+     * (GET /jobs/{jobCode}/logic), so add, remove or move a step there too.
+     */
     private RunResult runSteps(JobDefinition definition, String tranId, boolean dryRun) {
         JobConfig job = definition.job();
         lockJob(job);                                                        // 1. one run per job at a time
+        if ("HANDLER".equals(job.getLoadMode())) {
+            return runHandlerJob(definition, tranId, dryRun);                // steps 3, 4, 5, 10 only
+        }
         int existing = countActiveRows(job);                                 // 2. baseline for the safety checks
         Map<String, String> snapshots = checkSources(definition);            // 3. the driver must have data
         Sample<String> duplicates = findDuplicateKeys(definition);           // 4. report only
@@ -83,8 +91,28 @@ public class JobRunner {
 
         RunResult result = new RunResult(existing, count(counts, "inserted_count"), count(counts, "updated_count"),
                 count(counts, "unchanged_count"), count(counts, "reactivated_count"), deactivated,
-                fullReload ? existing : 0, snapshots, duplicates, rejected, new ArrayList<>(), dryRun);
+                fullReload ? existing : 0, snapshots, duplicates, rejected, new ArrayList<>(),
+                new ArrayList<>(), dryRun);
         runHandler(definition, tranId, result);                              // 10. optional extra step
+        return result;
+    }
+
+    /**
+     * load_mode HANDLER: the engine reads and checks the source (steps 3-5) and the handler writes the target
+     * (step 10). Steps 2 and 6-9 are skipped because the handler owns the target table.
+     */
+    private RunResult runHandlerJob(JobDefinition definition, String tranId, boolean dryRun) {
+        Map<String, String> snapshots = checkSources(definition);           // 3.
+        Sample<String> duplicates = findDuplicateKeys(definition);          // 4.
+        Sample<RejectedRow> rejected = findRejectedRows(definition);        // 5.
+        String key = definition.job().getHandlerKey();
+        JobHandler handler = handlers.find(key).orElseThrow(() -> TransformationException.config(
+                "Job " + definition.jobCode() + " has load_mode HANDLER but no V2 handler for handler_key " + key));
+        HandlerResult outcome = handler.afterLoad(definition, tranId);      // 10.
+        RunResult result = new RunResult(0, outcome.inserted(), outcome.updated(), outcome.unchanged(), 0,
+                outcome.deactivated(), 0, snapshots, duplicates, rejected, new ArrayList<>(), new ArrayList<>(), dryRun);
+        result.warnings().add("handler " + key + ": " + outcome.summary());
+        result.handlerErrors().addAll(outcome.errors());
         return result;
     }
 
@@ -206,7 +234,9 @@ public class JobRunner {
             result.warnings().add("handler_key " + key + " has no V2 handler yet; only the SQL load was done");
             return;
         }
-        result.warnings().add("handler " + key + ": " + handler.afterLoad(definition, tranId, result));
+        HandlerResult outcome = handler.afterLoad(definition, tranId);
+        result.warnings().add("handler " + key + ": " + outcome.summary());
+        result.handlerErrors().addAll(outcome.errors());
     }
 
     // ---------------------------------------------------------------------------------

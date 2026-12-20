@@ -27,7 +27,18 @@ public class JoinCondition {
     @Column(name = "right_column")
     private String rightColumn;
 
-    /** NONE, TRIM, TRIM_UPPER, TRIM_LOWER or TEXT. */
+    /** NONE, TRIM, TRIM_UPPER, TRIM_LOWER, TEXT or LIST. */
     @Column(name = "normalize")
     private String normalize;
+
+    /**
+     * LIST only: what the left column holds. VALUE (default), EMPLOYEE_ID, EMAIL, FIRST_LAST ("John Smith"),
+     * LAST_FIRST ("Smith, John"), FIRST_ONLY or LAST_ONLY.
+     */
+    @Column(name = "left_format")
+    private String leftFormat;
+
+    /** LIST only: what the right column holds (same values as left_format). */
+    @Column(name = "right_format")
+    private String rightFormat;
 }

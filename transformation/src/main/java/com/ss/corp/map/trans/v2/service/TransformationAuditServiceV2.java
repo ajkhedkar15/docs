@@ -24,11 +24,14 @@ import com.ss.corp.map.trans.v2.repository.AuditRecordRepository;
 import com.ss.corp.map.trans.v2.repository.ErrorRecordRepository;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * Writes transformation_audit (one row per run) and transformation_error (rejected rows, duplicate keys, failures).
  * Each method commits on its own, so the audit survives even when the run itself is rolled back.
+ * Error rows are saved after the audit row, separately: if saving them fails, the run's status is kept.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class TransformationAuditServiceV2 {
@@ -51,8 +54,7 @@ public class TransformationAuditServiceV2 {
         return audits.save(audit).getTranId();
     }
 
-    /** Marks the run SUCCESS with its counts, and records rejected rows and duplicate keys as error rows. */
-    @Transactional
+    /** Marks the run SUCCESS with its counts, then records rejected rows and duplicate keys as error rows. */
     public void success(String tranId, RunResult result) {
         AuditRecord audit = get(tranId);
         audit.setStatus("SUCCESS");
@@ -64,13 +66,17 @@ public class TransformationAuditServiceV2 {
         audit.setDeactivatedCount(result.deactivated());
         audit.setRejectedCount(result.rejectedRows().total());
         audit.setSnapshotInfo(toJson(result.snapshots()));
-        audit.setDetails(toJson(result.warnings().stream().map(w -> Map.of("warning", w)).toList()));
+        audit.setDetails(warningsJson(result.warnings()));
         complete(audit);
-        saveErrors(tranId, audit.getJobCode(), result);
+        List<ErrorRecord> rows = errorRows(tranId, audit.getJobCode(), result);
+        if (!saveErrorRows(audit, rows)) {
+            result.warnings().add(rows.size() + " error row(s) could not be saved; see the application log");
+            audit.setDetails(warningsJson(result.warnings()));
+            audits.save(audit);
+        }
     }
 
     /** Marks the run FAILED with the reason. Safety-check failures also get an error row. */
-    @Transactional
     public void failure(String tranId, Exception exception) {
         AuditRecord audit = get(tranId);
         String reason = exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage();
@@ -81,12 +87,11 @@ public class TransformationAuditServiceV2 {
         if (exception instanceof TransformationException te
                 && (te.getType() == TransformationException.Type.FEED_INCOMPLETE
                     || te.getType() == TransformationException.Type.VOLUME_CHANGE)) {
-            errors.save(error(tranId, audit.getJobCode(), te.getType().name(), null, reason, null));
+            saveErrorRows(audit, List.of(error(tranId, audit.getJobCode(), te.getType().name(), null, reason, null)));
         }
     }
 
     /** Marks a job that was not started (for example because a dependency failed) as FAILED. */
-    @Transactional
     public String skipped(JobConfig job, String reason) {
         String tranId = start(job);
         failure(tranId, new IllegalStateException("Skipped: " + reason));
@@ -132,8 +137,26 @@ public class TransformationAuditServiceV2 {
         audits.save(audit);
     }
 
-    /** One MISSING_KEY row per rejected source row and one DUPLICATE_KEY row per duplicate key. */
-    private void saveErrors(String tranId, String jobCode, RunResult result) {
+    /**
+     * Saves error rows in their own transaction (all or none). Returns false instead of throwing when that fails,
+     * so a problem with transformation_error can never turn a good load into FAILED.
+     */
+    private boolean saveErrorRows(AuditRecord audit, List<ErrorRecord> rows) {
+        if (rows.isEmpty()) {
+            return true;
+        }
+        try {
+            errors.saveAll(rows);
+            return true;
+        } catch (RuntimeException e) {
+            log.warn("Job {}: could not save {} error row(s) for tran_id={}", audit.getJobCode(), rows.size(),
+                    audit.getTranId(), e);
+            return false;
+        }
+    }
+
+    /** One MISSING_KEY row per rejected row, one DUPLICATE_KEY row per duplicate key, plus the handler's rows. */
+    private static List<ErrorRecord> errorRows(String tranId, String jobCode, RunResult result) {
         List<ErrorRecord> rows = new ArrayList<>();
         for (RunResult.RejectedRow rejected : result.rejectedRows().rows()) {
             rows.add(error(tranId, jobCode, "MISSING_KEY", rejected.businessKey(), "Business key is blank",
@@ -142,7 +165,16 @@ public class TransformationAuditServiceV2 {
         for (String key : result.duplicateKeys().rows()) {
             rows.add(error(tranId, jobCode, "DUPLICATE_KEY", key, "Several different source rows; first one loaded", null));
         }
-        errors.saveAll(rows);
+        for (RunResult.HandlerError handlerError : result.handlerErrors()) {
+            rows.add(error(tranId, jobCode, handlerError.errorType(), handlerError.businessKey(), handlerError.detail(),
+                    null));
+        }
+        return rows;
+    }
+
+    /** The run's warnings as the details JSON: [{"warning": "..."}, ...]. */
+    private String warningsJson(List<String> warnings) {
+        return toJson(warnings.stream().map(warning -> Map.of("warning", warning)).toList());
     }
 
     /** Builds one transformation_error row. */

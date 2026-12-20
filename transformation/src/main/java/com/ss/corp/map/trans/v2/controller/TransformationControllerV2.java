@@ -15,10 +15,12 @@ import com.ss.corp.map.trans.v2.engine.SqlStatement;
 import com.ss.corp.map.trans.v2.entity.AuditRecord;
 import com.ss.corp.map.trans.v2.entity.ErrorRecord;
 import com.ss.corp.map.trans.v2.model.BatchStarted;
+import com.ss.corp.map.trans.v2.model.JobLogic;
 import com.ss.corp.map.trans.v2.model.RunResult;
 import com.ss.corp.map.trans.v2.model.RunStarted;
 import com.ss.corp.map.trans.v2.service.TransformationAuditServiceV2;
 import com.ss.corp.map.trans.v2.service.TransformationJobServiceV2;
+import com.ss.corp.map.trans.v2.service.TransformationLogicServiceV2;
 
 import lombok.RequiredArgsConstructor;
 
@@ -30,6 +32,7 @@ public class TransformationControllerV2 {
 
     private final TransformationJobServiceV2 jobService;
     private final TransformationAuditServiceV2 auditService;
+    private final TransformationLogicServiceV2 logicService;
 
     /** Starts one job in the background. Returns its tran_id; follow it with GET /runs/{tranId}. */
     @PostMapping("/jobs/{jobCode}/run")
@@ -55,6 +58,12 @@ public class TransformationControllerV2 {
     @GetMapping("/jobs/{jobCode}/sql")
     public List<SqlStatement> previewSql(@PathVariable String jobCode) {
         return jobService.previewSql(jobCode);
+    }
+
+    /** The job's business logic in plain English: sources, joins, filters, column rules and the steps of a run. */
+    @GetMapping("/jobs/{jobCode}/logic")
+    public JobLogic logic(@PathVariable String jobCode) {
+        return logicService.describe(jobCode);
     }
 
     /** The last 20 runs of a job. */

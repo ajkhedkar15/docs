@@ -59,6 +59,8 @@ CREATE TABLE IF NOT EXISTS aur_transformation.transformation_job_config (
     max_drop_percent     numeric(5,2)   NULL,
     enabled              bool           NOT NULL DEFAULT false,
     handler_key          varchar(100)   NULL,
+    inactive_status_column varchar(63)  NULL,
+    inactive_status_value  varchar(100) NULL,
     cron_expression      varchar(100)   NULL,
     description          varchar(1000)  NULL,
     config_version       int4           NOT NULL DEFAULT 1,
@@ -71,7 +73,7 @@ CREATE TABLE IF NOT EXISTS aur_transformation.transformation_job_config (
         AND array_position(business_key_column, ''::text) IS NULL),
     CONSTRAINT transformation_job_config_config_version_check CHECK (config_version >= 1),
     CONSTRAINT transformation_job_config_job_type_check CHECK (job_type IN ('MASTER', 'MAPPING')),
-    CONSTRAINT transformation_job_config_load_mode_check CHECK (load_mode IN ('SYNC', 'UPSERT', 'FULL_RELOAD')),
+    CONSTRAINT transformation_job_config_load_mode_check CHECK (load_mode IN ('SYNC', 'UPSERT', 'FULL_RELOAD', 'HANDLER')),
     CONSTRAINT transformation_job_config_max_drop_percent_check CHECK (max_drop_percent >= 0 AND max_drop_percent <= 100),
     CONSTRAINT transformation_job_config_min_row_count_check CHECK (min_row_count >= 0)
 );
@@ -116,10 +118,13 @@ CREATE TABLE IF NOT EXISTS aur_transformation.transformation_column_config (
     CONSTRAINT uq_transformation_column_target UNIQUE (job_code, target_column),
     CONSTRAINT ck_column_input CHECK (
         ("transform" = 'CONSTANT' AND constant_value IS NOT NULL AND source_alias IS NULL AND source_column IS NULL)
-        OR ("transform" <> 'CONSTANT' AND source_alias IS NOT NULL AND source_column IS NOT NULL
-            AND constant_value IS NULL)),
+        OR ("transform" IN ('FALLBACK', 'EVIDENCE') AND source_alias IS NOT NULL AND source_column IS NOT NULL
+            AND constant_value IS NOT NULL)
+        OR ("transform" NOT IN ('CONSTANT', 'FALLBACK', 'EVIDENCE') AND source_alias IS NOT NULL
+            AND source_column IS NOT NULL AND constant_value IS NULL)),
     CONSTRAINT transformation_column_config_transform_check CHECK ("transform" IN (
-        'DIRECT', 'TRIM', 'NULLIF_EMPTY', 'UPPER', 'LOWER', 'REMOVE_COMMAS', 'YES_NO', 'CONSTANT', 'NOT_BLANK')),
+        'DIRECT', 'TRIM', 'NULLIF_EMPTY', 'UPPER', 'LOWER', 'REMOVE_COMMAS', 'YES_NO', 'CONSTANT', 'NOT_BLANK',
+        'SPLIT_ARRAY', 'FALLBACK', 'EVIDENCE')),
     CONSTRAINT fk_column_source FOREIGN KEY (job_code, source_alias)
         REFERENCES aur_transformation.transformation_source_config (job_code, alias),
     CONSTRAINT transformation_column_config_job_code_fkey FOREIGN KEY (job_code)
@@ -176,13 +181,15 @@ CREATE TABLE IF NOT EXISTS aur_transformation.transformation_join_condition (
     left_column   varchar(63)    NOT NULL,
     right_column  varchar(63)    NOT NULL,
     "normalize"   varchar(20)    NOT NULL DEFAULT 'NONE',
+    left_format   varchar(20)    NULL,  -- LIST only: VALUE, EMPLOYEE_ID, EMAIL, FIRST_LAST, LAST_FIRST, FIRST_ONLY, LAST_ONLY
+    right_format  varchar(20)    NULL,
     description   varchar(1000)  NULL,
     updated_by    varchar(100)   NULL,
     updated_at    timestamptz    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT transformation_join_condition_pkey PRIMARY KEY (id),
     CONSTRAINT uq_transformation_join_condition_pair UNIQUE (join_id, left_column, right_column),
     CONSTRAINT transformation_join_condition_normalize_check
-        CHECK ("normalize" IN ('NONE', 'TRIM', 'TRIM_UPPER', 'TRIM_LOWER', 'TEXT')),
+        CHECK ("normalize" IN ('NONE', 'TRIM', 'TRIM_UPPER', 'TRIM_LOWER', 'TEXT', 'LIST')),
     CONSTRAINT transformation_join_condition_join_id_fkey FOREIGN KEY (join_id)
         REFERENCES aur_transformation.transformation_join_config (id) ON DELETE CASCADE
 );

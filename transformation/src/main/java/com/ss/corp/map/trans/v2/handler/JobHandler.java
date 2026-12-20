@@ -1,7 +1,6 @@
 package com.ss.corp.map.trans.v2.handler;
 
 import com.ss.corp.map.trans.v2.model.JobDefinition;
-import com.ss.corp.map.trans.v2.model.RunResult;
 
 /**
  * An optional extra step for a job whose rules can't be written as config. It runs after the SQL load,
@@ -10,13 +9,13 @@ import com.ss.corp.map.trans.v2.model.RunResult;
  */
 public interface JobHandler {
 
-    /** The handler_key this handler serves, e.g. "LE_PARENT_CHILD". */
+    /** The handler_key this handler serves, e.g. "le_parent_child". */
     String key();
 
     /**
-     * Does the extra work. Use the given JDBC template so the work joins the load's transaction.
+     * Does the extra work. Use NamedParameterJdbcTemplate so the work joins the load's transaction.
      *
-     * @return a one-line summary that goes into the run's warnings/log
+     * @return a one-line summary for the run's warnings, plus any rows to record in transformation_error
      */
-    String afterLoad(JobDefinition definition, String tranId, RunResult loadResult);
+    HandlerResult afterLoad(JobDefinition definition, String tranId);
 }
