@@ -17,6 +17,9 @@ public final class Tables {
     /** AE attributes: how each attr_type is matched to its master table. */
     public static final String AE_ATTRIBUTE_RESOLUTION_CONFIG = "ae_attribute_resolution_config";
 
+    /** AE attributes: DB function that builds the metadata JSON from label_names and custom_column_1..5. */
+    public static final String AE_ATTRIBUTE_METADATA_FUNCTION = "ae_attribute_metadata";
+
     private Tables() {
     }
 }

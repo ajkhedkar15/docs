@@ -57,74 +57,74 @@ public class AeAttributeHandler implements JobHandler {
 
     /**
      * Step 1. {sourceRows} is the engine's WITH clause ending in {@code src}. One row per natural key.
-     * metadata: "Custom Column 2: Tier | ..." + custom_column_2 = '4' gives {"Tier": "4"}. Blank, NA and
-     * Not Applicable labels/values are skipped; for a repeated label the first one wins.
+     * metadata comes from the DB function ae_attribute_metadata (created by demo/07_ae_attribute_changes.sql).
      */
     private static final String BUILD_TAGS = """
+            -- temp table, lives only for this run (dropped at commit or rollback)
             CREATE TEMP TABLE {tags} ON COMMIT DROP AS
+            -- src = source rows after the job's filters and column config (built by the engine)
             {sourceRows}
+            -- one tag per natural key (two raw types can map to the same mAP type)
             SELECT DISTINCT ON (src.ae_id, src.ae_internal_id, mapped.attr_type, src.source_attr_id,
                                 COALESCE(meta.metadata ->> 'type', ''))
-                row_number() OVER () AS tag_id,
-                src.*,
-                mapped.attr_type AS canonical_type,
-                meta.metadata,
+                row_number() OVER () AS tag_id,                  -- id used by the resolve step
+                src.*,                                            -- every column from the column config
+                mapped.attr_type AS canonical_type,               -- mAP attr_type, e.g. Legal Entity
+                meta.metadata,                                    -- JSON built from label_names
+                -- false when the AE is not in auditable_entity (FK would fail, tag is skipped and reported)
                 EXISTS (SELECT 1 FROM {aeTable} ae
                         WHERE ae.ae_id = src.ae_id AND ae.ae_internal_id = src.ae_internal_id) AS ae_exists,
+                -- the 4 columns below are filled by the resolve step
                 NULL::varchar(20) AS match_method,
                 NULL::varchar(255) AS ref_code,
                 NULL::varchar(50) AS resolution_status,
                 ('No enabled resolution rule for attribute type ' || mapped.attr_type)::varchar(1000) AS resolution_comment
             FROM src
+            -- raw M7 attr_type to mAP attr_type; an unknown type is kept as it is
             CROSS JOIN LATERAL (
                 SELECT COALESCE(
                     (SELECT tm.attr_type FROM {typeMapping} tm
                      WHERE LOWER(TRIM(tm.source_attr_type)) = LOWER(TRIM(src.attr_type)) LIMIT 1),
                     TRIM(src.attr_type)) AS attr_type
             ) mapped
+            -- metadata JSON from label_names + custom_column_1..5 (DB function, see demo/07)
             CROSS JOIN LATERAL (
-                SELECT jsonb_object_agg(label, value) AS metadata
-                FROM (
-                    SELECT DISTINCT ON (label) label, value
-                    FROM (
-                        SELECT TRIM(m[2]) AS label,
-                            TRIM((ARRAY[src.custom_column_1, src.custom_column_2, src.custom_column_3,
-                                        src.custom_column_4, src.custom_column_5]::text[])[m[1]::int]) AS value,
-                            pos
-                        FROM regexp_matches(COALESCE(src.label_names, ''),
-                                'custom\\s*column\\s*([1-5])\\s*:\\s*([^|]*)', 'gi') WITH ORDINALITY AS r(m, pos)
-                    ) pairs
-                    WHERE NULLIF(label, '') IS NOT NULL AND LOWER(label) NOT IN ('na', 'n/a', 'not applicable')
-                      AND NULLIF(value, '') IS NOT NULL AND LOWER(value) NOT IN ('na', 'n/a', 'not applicable')
-                    ORDER BY label, pos
-                ) labels
+                SELECT {metadataFunction}(src.label_names, src.custom_column_1, src.custom_column_2,
+                    src.custom_column_3, src.custom_column_4, src.custom_column_5) AS metadata
             ) meta
+            -- same columns as DISTINCT ON; for a tie the first raw attr_type wins
             ORDER BY src.ae_id, src.ae_internal_id, mapped.attr_type, src.source_attr_id,
                      COALESCE(meta.metadata ->> 'type', ''), src.attr_type""";
 
     /** Step 2, once per rule: count the tag's candidates in the master table and set the resolution. */
     private static final String RESOLVE = """
             UPDATE {tags} t
-            SET match_method = :method,
-                ref_code = CASE WHEN c.found = 1 THEN c.first_code END,
+            SET match_method = :method,                                   -- DIRECT, INDIRECT or NAME
+                ref_code = CASE WHEN c.found = 1 THEN c.first_code END,  -- master key, only for exactly 1 match
+                -- 0 matches, more than 1, 1 active, 1 inactive
                 resolution_status = CASE WHEN c.found = 0 THEN 'UNMATCHED'
                                          WHEN c.found > 1 THEN 'AMBIGUOUS'
                                          WHEN c.active THEN 'RESOLVED'
                                          ELSE 'MASTER_INACTIVE' END,
+                -- a short reason a person can read (NULL when RESOLVED)
                 resolution_comment = CASE WHEN c.found = 0 THEN 'No ' || :master || ' row where ' || :masterColumn
                                                                || ' = ''' || COALESCE(c.value, '') || ''''
                                           WHEN c.found > 1 THEN c.found || ' ' || :master || ' rows match: '
                                                                || c.codes || CASE WHEN c.found > 3 THEN ', ...' ELSE '' END
                                           WHEN c.active THEN NULL
                                           ELSE c.first_code || ' is inactive in ' || :master END
+            -- c = per tag, how many master rows match it
             FROM (
-                SELECT g.tag_id, MIN({value}) AS value, COUNT(m.{key}) AS found, bool_or(m."is_active") AS active,
-                    MIN(m.{key}::text) AS first_code,
+                SELECT g.tag_id,
+                    MIN({value}) AS value,                        -- the value we looked up
+                    COUNT(m.{key}) AS found,                      -- number of matching master rows
+                    bool_or(m."is_active") AS active,             -- is the match active
+                    MIN(m.{key}::text) AS first_code,             -- the master key when there is one match
                     -- first 3 codes ("[1 : 3]" has spaces so Spring does not read ":3" as a parameter)
                     array_to_string((array_agg(m.{key}::text ORDER BY m.{key}::text))[1 : 3], ', ') AS codes
                 FROM {tags} g
-                LEFT JOIN {masterTable} m ON {match}
-                WHERE g.canonical_type = :attrType
+                LEFT JOIN {masterTable} m ON {match}              -- LEFT JOIN keeps tags with 0 matches
+                WHERE g.canonical_type = :attrType               -- only the tags of this rule
                 GROUP BY g.tag_id
             ) c
             WHERE t.tag_id = c.tag_id""";
@@ -132,6 +132,7 @@ public class AeAttributeHandler implements JobHandler {
     /** Step 3. Insert new tags, update changed ones (origin M7 only), and count both. */
     private static final String UPSERT = """
             WITH written AS (
+                -- new tags are inserted as origin M7
                 INSERT INTO {target} AS a (ae_id, ae_internal_id, attr_type, attr_name, attr_status, source_attr_id,
                     attr_desc, metadata, ref_code, resolution_status, resolution_comment, match_method, origin,
                     transformation_id, modified_on, modified_by, removed_from_source_on)
@@ -139,22 +140,26 @@ public class AeAttributeHandler implements JobHandler {
                     attr_desc, metadata, ref_code, resolution_status, resolution_comment, match_method, 'M7',
                     :tid, (NOW() AT TIME ZONE 'UTC'), :by, NULL
                 FROM {tags}
-                WHERE ae_exists
+                WHERE ae_exists                                   -- skip tags of an unknown AE
+                -- same natural key as the unique index uq_ae_attribute_natural_key_v5
                 ON CONFLICT (ae_id, ae_internal_id, attr_type, source_attr_id, COALESCE(metadata ->> 'type', ''))
+                -- existing tag: take the new values, clear removed_from_source_on, version + 1
                 DO UPDATE SET attr_name = EXCLUDED.attr_name, attr_status = EXCLUDED.attr_status,
                     attr_desc = EXCLUDED.attr_desc, metadata = EXCLUDED.metadata, ref_code = EXCLUDED.ref_code,
                     resolution_status = EXCLUDED.resolution_status, resolution_comment = EXCLUDED.resolution_comment,
                     match_method = EXCLUDED.match_method, removed_from_source_on = NULL,
                     transformation_id = EXCLUDED.transformation_id, modified_on = EXCLUDED.modified_on,
                     modified_by = EXCLUDED.modified_by, version = a.version + 1
-                WHERE a.origin = 'M7'
+                WHERE a.origin = 'M7'                             -- never touch tags added in mAP
+                  -- only when something changed, so version does not grow on every run
                   AND (a.attr_name, a.attr_status, a.attr_desc, a.metadata, a.ref_code, a.resolution_status,
                        a.resolution_comment, a.match_method, a.removed_from_source_on)
                       IS DISTINCT FROM (EXCLUDED.attr_name, EXCLUDED.attr_status, EXCLUDED.attr_desc, EXCLUDED.metadata,
                        EXCLUDED.ref_code, EXCLUDED.resolution_status, EXCLUDED.resolution_comment,
                        EXCLUDED.match_method, NULL::timestamp)
-                RETURNING (xmax = 0) AS is_insert
+                RETURNING (xmax = 0) AS is_insert                 -- true = inserted, false = updated
             )
+            -- unchanged tags are not in written, so the Java side works them out from tags
             SELECT COUNT(*) FILTER (WHERE is_insert) AS inserted,
                    COUNT(*) FILTER (WHERE NOT is_insert) AS updated,
                    (SELECT COUNT(*) FROM {tags} WHERE ae_exists) AS tags
@@ -162,7 +167,8 @@ public class AeAttributeHandler implements JobHandler {
 
     /** Step 4. An M7 tag in the target that is no longer in the source (same natural key). */
     private static final String REMOVED_FROM_SOURCE = """
-            a.origin = 'M7' AND a.removed_from_source_on IS NULL
+            a.origin = 'M7' AND a.removed_from_source_on IS NULL  -- a current M7 tag
+              -- that has no tag with the same natural key in this run
               AND NOT EXISTS (SELECT 1 FROM {tags} g
                               WHERE g.ae_exists AND g.ae_id = a.ae_id AND g.ae_internal_id = a.ae_internal_id
                                 AND g.canonical_type = a.attr_type
@@ -171,6 +177,7 @@ public class AeAttributeHandler implements JobHandler {
 
     /** Step 5. Tags someone should look at. */
     private static final String PROBLEMS = """
+            -- error type, readable key and reason for each tag a person should look at
             SELECT CASE WHEN NOT ae_exists THEN 'UNMATCHED_JOIN' ELSE resolution_status END AS error_type,
                 concat_ws(' | ', ae_id, ae_internal_id, canonical_type, source_attr_id) AS business_key,
                 CASE WHEN NOT ae_exists THEN 'Auditable entity ' || ae_id || ' / ' || ae_internal_id
@@ -193,16 +200,16 @@ public class AeAttributeHandler implements JobHandler {
     @Override
     public HandlerResult afterLoad(JobDefinition definition, String tranId) {
         JobConfig job = definition.job();
-        buildTags(definition);
-        for (Rule rule : rules(definition)) {
-            resolve(rule);
+        buildTags(definition);                                       // 1. source rows -> temp table of tags
+        for (Rule rule : rules(definition)) {                        // 2. one rule per mAP attr_type
+            resolve(rule);                                           //    match its tags to the master table
         }
-        Map<String, Object> written = upsert(job, tranId);
-        int removed = inactivateRemovedTags(job, tranId);
-        List<HandlerError> problems = problems();
+        Map<String, Object> written = upsert(job, tranId);           // 3. insert new, update changed
+        int removed = inactivateRemovedTags(job, tranId);            // 4. tags gone from the source
+        List<HandlerError> problems = problems();                    // 5. UNMATCHED, AMBIGUOUS, unknown AE
         int inserted = count(written, "inserted");
         int updated = count(written, "updated");
-        int unchanged = count(written, "tags") - inserted - updated;
+        int unchanged = count(written, "tags") - inserted - updated; // written tags that needed no change
         return new HandlerResult(summary(), problems, inserted, updated, unchanged, removed);
     }
 
@@ -212,13 +219,14 @@ public class AeAttributeHandler implements JobHandler {
 
     /** Creates the temp table of tags from the engine's source rows. */
     private void buildTags(JobDefinition definition) {
-        SqlStatement source = jobSql.sourceRows(definition);
+        SqlStatement source = jobSql.sourceRows(definition);         // the engine's filtered source rows
         String sql = Sql.fill(BUILD_TAGS,
                 "tags", TAGS,
                 "sourceRows", source.sql(),
                 "aeTable", Sql.table(definition.job().getTargetSchema(), AE_TABLE),
-                "typeMapping", Sql.table(Tables.SCHEMA, Tables.AE_ATTRIBUTE_TYPE_MAPPING));
-        jdbc.update(sql, source.params());
+                "typeMapping", Sql.table(Tables.SCHEMA, Tables.AE_ATTRIBUTE_TYPE_MAPPING),
+                "metadataFunction", Sql.table(Tables.SCHEMA, Tables.AE_ATTRIBUTE_METADATA_FUNCTION));
+        jdbc.update(sql, source.params());                           // params = the filter values
     }
 
     // ---------------------------------------------------------------------------------
@@ -247,18 +255,19 @@ public class AeAttributeHandler implements JobHandler {
     private Rule rule(JobDefinition definition, String attrType, String method, String sourceField,
             String masterTable, String masterColumn) {
         String where = "Resolution rule for '" + attrType + "': ";
-        if (!METHODS.contains(method)) {
+        if (!METHODS.contains(method)) {                             // DIRECT, INDIRECT or NAME
             throw TransformationException.config(where + "method must be one of " + METHODS + ", not " + method);
         }
         boolean knownField = definition.columns().stream().map(ColumnConfig::getTargetColumn).anyMatch(sourceField::equals);
-        if (!knownField) {
+        if (!knownField) {                                           // source_field must be a column of the tags
             throw TransformationException.config(where + "source_field " + sourceField
                     + " is not a target_column in the column config of " + definition.jobCode());
         }
+        // the master's own job says where the master table lives and what its key (ref_code) is
         List<Map<String, Object>> jobs = jdbc.queryForList("SELECT target_schema, business_key_column[1] AS key_column,"
                 + " cardinality(business_key_column) AS key_parts FROM " + Sql.table(Tables.SCHEMA, Tables.JOB_CONFIG)
                 + " WHERE job_type = 'MASTER' AND target_table = :table", Map.of("table", masterTable));
-        if (jobs.size() != 1 || count(jobs.getFirst(), "key_parts") != 1) {
+        if (jobs.size() != 1 || count(jobs.getFirst(), "key_parts") != 1) { // must be one job, one key column
             throw TransformationException.config(where + "master_table " + masterTable
                     + " must be the target of exactly one MASTER job with a one-column business key");
         }
@@ -271,9 +280,9 @@ public class AeAttributeHandler implements JobHandler {
         String sql = Sql.fill(RESOLVE,
                 "tags", TAGS,
                 "masterTable", Sql.table(rule.masterSchema(), rule.masterTable()),
-                "key", Sql.quote(rule.masterKey()),
-                "value", tagValue(rule),
-                "match", masterValue(rule) + " = " + tagValue(rule));
+                "key", Sql.quote(rule.masterKey()),                  // becomes ref_code
+                "value", tagValue(rule),                             // what the tag looks up
+                "match", masterValue(rule) + " = " + tagValue(rule)); // the join condition
         jdbc.update(sql, new MapSqlParameterSource()
                 .addValue("method", rule.method())
                 .addValue("attrType", rule.attrType())
@@ -311,10 +320,12 @@ public class AeAttributeHandler implements JobHandler {
     /** Step 4. Checks max_drop_percent first, then marks the removed tags inactive. Returns how many. */
     private int inactivateRemovedTags(JobConfig job, String tranId) {
         String removed = Sql.fill(REMOVED_FROM_SOURCE, "tags", TAGS);
+        // first count: how many current M7 tags would go, out of how many
         Map<String, Object> counts = jdbc.queryForMap("SELECT COUNT(*) FILTER (WHERE " + removed + ") AS removed,"
                 + " COUNT(*) FILTER (WHERE a.origin = 'M7' AND a.removed_from_source_on IS NULL) AS current"
                 + " FROM " + target(job) + " a", Map.of());
-        checkDropLimit(job, count(counts, "removed"), count(counts, "current"));
+        checkDropLimit(job, count(counts, "removed"), count(counts, "current")); // too many = run fails
+        // then mark them inactive (never deleted)
         String sql = "UPDATE " + target(job) + " a SET attr_status = :inactive,"
                 + " removed_from_source_on = (NOW() AT TIME ZONE 'UTC'), modified_on = (NOW() AT TIME ZONE 'UTC'),"
                 + " modified_by = :by, transformation_id = :tid, version = a.version + 1 WHERE " + removed;

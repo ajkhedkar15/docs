@@ -63,6 +63,33 @@ INSERT INTO aur_transformation.ae_attribute_resolution_config
  (10, 'Location',                'DIRECT',   'source_attr_id',  'location_master',     'locationId')
 ON CONFLICT (id) DO NOTHING;
 
+-- 3b. metadata JSON for one tag. Example:
+--     label_names     = 'Custom Column 1: Key | Custom Column 2: Tier | Custom Column 3: Service ID'
+--     custom_column_1 = 'MCF', custom_column_2 = '4', custom_column_3 = 'NA'
+--     result          = {"Key": "MCF", "Tier": "4"}        (NA / blank values and labels are skipped)
+--     A repeated label keeps its first value. No labels at all gives NULL.
+--     Try it in DBeaver:  SELECT aur_transformation.ae_attribute_metadata('Custom Column 1: type', 'Direct', NULL, NULL, NULL, NULL);
+CREATE OR REPLACE FUNCTION aur_transformation.ae_attribute_metadata(
+    label_names text, c1 text, c2 text, c3 text, c4 text, c5 text)
+RETURNS jsonb
+LANGUAGE sql IMMUTABLE
+AS $$
+    SELECT jsonb_object_agg(label, value)                      -- all label/value pairs as one JSON
+    FROM (
+        SELECT DISTINCT ON (label) label, value                -- a repeated label keeps its first value
+        FROM (
+            SELECT TRIM(m[2]) AS label,                         -- m[2] = the label text
+                   TRIM((ARRAY[c1, c2, c3, c4, c5])[m[1]::int]) AS value,  -- m[1] = column number 1-5
+                   pos                                          -- where the label is in label_names
+            FROM regexp_matches(COALESCE(label_names, ''),      -- one match per "Custom Column N: label"
+                                'custom\s*column\s*([1-5])\s*:\s*([^|]*)', 'gi') WITH ORDINALITY AS r(m, pos)
+        ) pairs
+        WHERE NULLIF(label, '') IS NOT NULL AND LOWER(label) NOT IN ('na', 'n/a', 'not applicable')  -- skip blank/NA labels
+          AND NULLIF(value, '') IS NOT NULL AND LOWER(value) NOT IN ('na', 'n/a', 'not applicable')  -- skip blank/NA values
+        ORDER BY label, pos
+    ) labels
+$$;
+
 -- 4. The job: the handler writes the target. Business key = the tag's natural key (blank parts are reported
 --    as rejected rows, repeated keys as duplicates). Max 20% of current M7 tags may be removed in one run.
 UPDATE aur_transformation.transformation_job_config
