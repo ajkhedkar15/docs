@@ -64,3 +64,18 @@ The demo seeds EST_MASTER_LOAD, LEGAL_ENTITY_MASTER_LOAD and EST_LE_MAPPING with
 - Config: `aur_transformation.ae_attribute_type_mapping` (replaces AttributeTypeMappingEnum) and
   `aur_transformation.ae_attribute_resolution_config`. Schema name lives only in `Tables.SCHEMA`.
 - Scripts: `demo/06_ae_attribute_demo.sql` (local demo data), `demo/07_ae_attribute_changes.sql` (run on your DB).
+
+### Recommendation mappings (config only)
+EST to LE, Applications, Models, Third Parties and Risk Unit to Risk are plain MAPPING jobs: no handler, no Java per type.
+A new attribute type needs only config rows. Two generic features make that possible:
+- **Join normalize `LIST`** (and `NAME_LIST`): each side of the join is read as a list (one value, or values split on
+  `,` / `;`), trimmed and upper-cased, and the join matches on any shared value. A side can name several columns
+  (`business_sme_emp_id, business_authorizing_svp_emp_id`): their values form one list. `NAME_LIST` compares names on
+  first + last word (`John A. Smith` = `john smith`). The values come from the DB functions `split_list` / `name_list_keys`.
+  Each list value becomes its own row in the source CTE (column `list__<column>`), so the join is a plain `=`.
+- **Column transform `EVIDENCE`**: `constant_value` holds the fixed JSON (ruleCode, relationshipPath, source) and the
+  engine adds `"count"` = distinct values of `source_column` behind the row (employees, or `list__risk_instances`).
+  With an EVIDENCE column the rows are grouped by the business key, so each (EST, target) pair is written once.
+- Every attribute source uses `latest_mode = PER_KEY_LATEST` (latest as_of_date per key; ties are all kept).
+- Scripts: `demo/09_mapping_changes.sql` (functions, constraints, mapping tables, config of the 5 jobs; run on your DB),
+  `demo/10_mapping_demo.sql` (local demo data; run before 09).

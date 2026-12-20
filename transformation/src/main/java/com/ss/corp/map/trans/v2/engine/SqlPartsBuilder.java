@@ -1,6 +1,7 @@
 package com.ss.corp.map.trans.v2.engine;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -53,7 +54,7 @@ final class SqlPartsBuilder {
         List<String> keyExprs = keyColumns.stream().map(columns::get).toList();
         List<String> orderBy = new ArrayList<>(keyExprs);
         orderBy.addAll(latestRowOrder());
-        return new SqlParts(sourceCtes, relation, columns, keyColumns, keyExprs, keyNotBlank(keys),
+        return new SqlParts(sourceCtes, relation, columns, evidenceColumns(), keyColumns, keyExprs, keyNotBlank(keys),
                 driverFilters(), orderBy, params);
     }
 
@@ -67,7 +68,7 @@ final class SqlPartsBuilder {
             // Driver filters are applied later on "s". Joined filters stay inside the CTE,
             // so a LEFT JOIN still keeps driver rows that have no match.
             List<String> filters = alias.equals(driver) ? List.of() : sourceFilters(alias);
-            ctes.add("src_" + alias + " AS (" + currentRows(source, filters) + ")");
+            ctes.add("src_" + alias + " AS (" + withListValues(alias, currentRows(source, filters)) + ")");
         }
         return String.join(",\n", ctes);
     }
@@ -98,6 +99,53 @@ final class SqlPartsBuilder {
         return "SELECT t.* FROM (SELECT x.*, RANK() OVER (PARTITION BY " + key + " ORDER BY " + order
                 + ") AS map_latest_rank FROM " + table + " x WHERE NULLIF(" + key + ", '') IS NOT NULL) t"
                 + " WHERE t.map_latest_rank = 1";
+    }
+
+    /**
+     * For each LIST / NAME_LIST join condition on this source: one row per list value, in a column such as
+     * {@code list__risk_instances} (see {@link #listColumn}). A row with an empty list is kept (value NULL), so
+     * LEFT JOINs still work. The join then compares these value columns with a plain "=", which PostgreSQL can hash.
+     */
+    private String withListValues(String alias, String rows) {
+        Map<String, String> lists = new LinkedHashMap<>(); // value column -> unnest(...) expression
+        for (JoinConfig join : definition.joins()) {
+            for (JoinCondition condition : definition.conditionsOf(join)) {
+                Normalize normalize = SqlExpressions.parse(Normalize.class, condition.getNormalize(), "join normalize");
+                String side = JobDefinition.alias(join.getLeftAlias()).equals(alias) ? condition.getLeftColumn()
+                        : JobDefinition.alias(join.getRightAlias()).equals(alias) ? condition.getRightColumn() : null;
+                if (normalize.isList() && side != null) {
+                    // side may name several columns ("sme_id, svp_id"): their values form one list
+                    List<String> columns = splitNames(side).stream().map(column -> "t." + Sql.quote(column)).toList();
+                    lists.put(listColumn(side, normalize), SqlExpressions.listValues(columns, normalize));
+                }
+            }
+        }
+        if (lists.isEmpty()) {
+            return rows;
+        }
+        StringBuilder sql = new StringBuilder("SELECT t.*");
+        StringBuilder from = new StringBuilder(" FROM (" + rows + ") t");
+        int i = 0;
+        for (Map.Entry<String, String> list : lists.entrySet()) {
+            sql.append(", l").append(i).append(".v AS ").append(Sql.quote(list.getKey()));
+            from.append(" LEFT JOIN LATERAL ").append(list.getValue()).append(" AS l").append(i).append("(v) ON TRUE");
+            i++;
+        }
+        return sql.append(from).toString();
+    }
+
+    /**
+     * Name of the value column a LIST join condition adds to its source: "list__" (or "names__" for NAME_LIST)
+     * plus the column name(s), e.g. list__risk_instances. An EVIDENCE column can count it.
+     */
+    private static String listColumn(String columns, Normalize normalize) {
+        String prefix = normalize == Normalize.NAME_LIST ? "names__" : "list__";
+        return prefix + String.join("__", splitNames(columns));
+    }
+
+    /** "a, b" -> [a, b]: a join condition column may name several columns. */
+    private static List<String> splitNames(String columns) {
+        return Arrays.stream(columns.split(",")).map(String::trim).toList();
     }
 
     /** Filters configured on one source, written against its raw columns {@code t."col"}. */
@@ -134,6 +182,14 @@ final class SqlPartsBuilder {
         List<String> conditions = new ArrayList<>();
         for (JoinCondition condition : definition.conditionsOf(join)) {
             Normalize normalize = SqlExpressions.parse(Normalize.class, condition.getNormalize(), "join normalize");
+            if (normalize.isList()) {
+                // each source carries its list values in a list__<column> column (see withListValues)
+                String left = Sql.quote(listColumn(condition.getLeftColumn(), normalize));
+                String right = Sql.quote(listColumn(condition.getRightColumn(), normalize));
+                conditions.add(JobDefinition.alias(join.getLeftAlias()) + "." + left + " = "
+                        + JobDefinition.alias(join.getRightAlias()) + "." + right);
+                continue;
+            }
             String left = JobDefinition.alias(join.getLeftAlias()) + "." + Sql.quote(condition.getLeftColumn());
             String right = JobDefinition.alias(join.getRightAlias()) + "." + Sql.quote(condition.getRightColumn());
             conditions.add(SqlExpressions.normalize(left, normalize) + " = " + SqlExpressions.normalize(right, normalize));
@@ -182,6 +238,11 @@ final class SqlPartsBuilder {
             if (transform == Transform.CONSTANT) {
                 params.put("c_" + column.getTargetColumn(), column.getConstantValue());
                 expressions.put(column.getTargetColumn(), ":c_" + column.getTargetColumn());
+            } else if (transform == Transform.EVIDENCE) {
+                // e.g. {"ruleCode": ...} || {"count": distinct employee ids behind this key}
+                params.put("c_" + column.getTargetColumn(), column.getConstantValue());
+                String ref = ref(definition.aliasOrDriver(column.getSourceAlias()), column.getSourceColumn());
+                expressions.put(column.getTargetColumn(), SqlExpressions.evidence("c_" + column.getTargetColumn(), ref));
             } else if (transform == Transform.FALLBACK) {
                 String alias = definition.aliasOrDriver(column.getSourceAlias());
                 expressions.put(column.getTargetColumn(), SqlExpressions.fallback(
@@ -192,6 +253,17 @@ final class SqlPartsBuilder {
             }
         }
         return expressions;
+    }
+
+    /** Target columns with transform EVIDENCE. When there are any, src groups the rows by the business key. */
+    private Set<String> evidenceColumns() {
+        Set<String> evidence = new LinkedHashSet<>();
+        for (ColumnConfig column : definition.columns()) {
+            if ("EVIDENCE".equalsIgnoreCase(column.getTransform())) {
+                evidence.add(column.getTargetColumn());
+            }
+        }
+        return evidence;
     }
 
     /** "every key column is present", e.g. {@code NULLIF(TRIM(s."le__oracle_internal_number"::text), '') IS NOT NULL}. */

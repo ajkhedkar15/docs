@@ -105,9 +105,11 @@ public class JobSql {
     public SqlStatement duplicateKeys(JobDefinition definition) {
         SqlParts parts = SqlPartsBuilder.build(definition);
         List<String> mapped = new ArrayList<>();
-        for (String expression : parts.columns().values()) {
-            mapped.add(expression + " AS c" + mapped.size());
-        }
+        parts.columns().forEach((target, expression) -> {
+            if (!parts.evidenceColumns().contains(target)) { // evidence is an aggregate, not a row value
+                mapped.add(expression + " AS c" + mapped.size());
+            }
+        });
         List<String> rankOrder = parts.orderBy().subList(parts.keyExprs().size(), parts.orderBy().size());
         String sql = Sql.fill("""
                 WITH {sources},
@@ -197,6 +199,9 @@ public class JobSql {
 
     /** {@code src}: exactly one row per business key (the first by key, then latest_row_order). */
     private static String firstRowPerKey(SqlParts parts) {
+        if (!parts.evidenceColumns().isEmpty()) {
+            return groupedPerKey(parts);
+        }
         List<String> select = new ArrayList<>();
         parts.columns().forEach((target, expression) -> select.add(expression + " AS " + Sql.quote(target)));
         return Sql.fill("""
@@ -208,6 +213,30 @@ public class JobSql {
                 )""",
                 "keys", parts.keyList(), "select", String.join(", ", select), "relation", parts.relation(),
                 "loadable", parts.loadableCondition(), "orderBy", String.join(", ", parts.orderBy()));
+    }
+
+    /**
+     * {@code src} for jobs with an EVIDENCE column (mappings): GROUP BY the business key, so the evidence can count
+     * the rows behind each pair. Other non-key columns take the value of the first row, as without evidence.
+     */
+    private static String groupedPerKey(SqlParts parts) {
+        List<String> rankOrder = parts.orderBy().subList(parts.keyExprs().size(), parts.orderBy().size());
+        String order = rankOrder.isEmpty() ? "" : " ORDER BY " + String.join(", ", rankOrder);
+        List<String> select = new ArrayList<>();
+        parts.columns().forEach((target, expression) -> {
+            boolean plain = parts.keyColumns().contains(target) || parts.evidenceColumns().contains(target);
+            String value = plain ? expression : "(array_agg(" + expression + order + "))[1]";
+            select.add(value + " AS " + Sql.quote(target));
+        });
+        return Sql.fill("""
+                src AS (
+                    SELECT {select}
+                    FROM {relation}
+                    WHERE {loadable}
+                    GROUP BY {keys}
+                )""",
+                "select", String.join(", ", select), "relation", parts.relation(),
+                "loadable", parts.loadableCondition(), "keys", parts.keyList());
     }
 
     /** Data columns plus the 4 columns the engine manages. */

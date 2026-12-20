@@ -3,6 +3,7 @@ package com.ss.corp.map.trans.v2.engine;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The pieces every statement of one job is built from. Made by {@link SqlPartsBuilder}.
@@ -16,6 +17,7 @@ import java.util.Map;
  * @param sourceCtes    one CTE per source, comma separated
  * @param relation      all sources joined into one row set called {@code s}; its columns are {@code alias__column}
  * @param columns       target column -> SQL expression over {@code s}, in config order
+ * @param evidenceColumns target columns with transform EVIDENCE (aggregates: src groups by the key)
  * @param keyColumns    business key target column names
  * @param keyExprs      SQL expression of each business key column
  * @param keyNotBlank   condition: every key part is present
@@ -27,6 +29,7 @@ record SqlParts(
         String sourceCtes,
         String relation,
         Map<String, String> columns,
+        Set<String> evidenceColumns,
         List<String> keyColumns,
         List<String> keyExprs,
         String keyNotBlank,

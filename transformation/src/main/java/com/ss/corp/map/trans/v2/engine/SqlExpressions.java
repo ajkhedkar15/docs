@@ -6,6 +6,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import com.ss.corp.map.trans.v2.entity.FilterConfig;
+import com.ss.corp.map.trans.v2.entity.Tables;
 import com.ss.corp.map.trans.v2.exception.TransformationException;
 
 /**
@@ -14,11 +15,22 @@ import com.ss.corp.map.trans.v2.exception.TransformationException;
  */
 final class SqlExpressions {
 
-    enum Transform { DIRECT, TRIM, NULLIF_EMPTY, UPPER, LOWER, REMOVE_COMMAS, YES_NO, CONSTANT, NOT_BLANK, SPLIT_ARRAY, FALLBACK }
+    enum Transform { DIRECT, TRIM, NULLIF_EMPTY, UPPER, LOWER, REMOVE_COMMAS, YES_NO, CONSTANT, NOT_BLANK, SPLIT_ARRAY, FALLBACK, EVIDENCE }
 
     enum FilterOp { EQ, NE, LIKE, IN, NOT_IN, IS_NULL, IS_NOT_NULL, IS_BLANK, IS_NOT_BLANK }
 
-    enum Normalize { NONE, TRIM, TRIM_UPPER, TRIM_LOWER, TEXT }
+    /**
+     * How a join condition compares its two columns. LIST and NAME_LIST read each side as a list
+     * ("a, b; c" or a single value) and match when the two lists share a value.
+     */
+    enum Normalize {
+        NONE, TRIM, TRIM_UPPER, TRIM_LOWER, TEXT, LIST, NAME_LIST;
+
+        /** True for LIST and NAME_LIST: both sides are split into values before they are compared. */
+        boolean isList() {
+            return this == LIST || this == NAME_LIST;
+        }
+    }
 
     private SqlExpressions() {
     }
@@ -42,7 +54,16 @@ final class SqlExpressions {
                     + " WHERE NULLIF(TRIM(part), '') IS NOT NULL)";
             case CONSTANT -> throw new IllegalStateException("CONSTANT is a bound parameter");
             case FALLBACK -> throw new IllegalStateException("FALLBACK needs a second column: use fallback()");
+            case EVIDENCE -> throw new IllegalStateException("EVIDENCE is an aggregate: use evidence()");
         };
+    }
+
+    /**
+     * EVIDENCE: the JSON from constant_value plus "count" = how many distinct values of the column
+     * (e.g. employee ids) are behind the row. Only valid when the rows are grouped by the business key.
+     */
+    static String evidence(String param, String column) {
+        return "(CAST(:" + param + " AS jsonb) || jsonb_build_object('count', COUNT(DISTINCT " + column + "::text)))";
     }
 
     /** FALLBACK: the trimmed column, or the trimmed fallback column when the first one is blank. */
@@ -67,7 +88,20 @@ final class SqlExpressions {
             case TRIM, TEXT -> "TRIM(" + column + "::text)";
             case TRIM_UPPER -> "UPPER(TRIM(" + column + "::text))";
             case TRIM_LOWER -> "LOWER(TRIM(" + column + "::text))";
+            case LIST, NAME_LIST -> throw new IllegalStateException(normalize + " is matched with listValues()");
         };
+    }
+
+    /**
+     * LIST / NAME_LIST: one row per value of the given columns, e.g.
+     * {@code unnest("aur_transformation"."split_list"(concat_ws(',', t."a", t."b")))}.
+     * The DB functions trim, upper-case and de-duplicate the values; name_list_keys also turns
+     * "John A. Smith" into "JOHN SMITH" so names match on first + last name.
+     */
+    static String listValues(List<String> columns, Normalize normalize) {
+        String function = normalize == Normalize.NAME_LIST ? Tables.NAME_LIST_FUNCTION : Tables.SPLIT_LIST_FUNCTION;
+        List<String> texts = columns.stream().map(column -> column + "::text").toList();
+        return "unnest(" + Sql.table(Tables.SCHEMA, function) + "(concat_ws(',', " + String.join(", ", texts) + ")))";
     }
 
     /** One filter_config row as a WHERE predicate. Filter values are bound into {@code params}, never inlined. */

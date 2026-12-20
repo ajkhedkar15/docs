@@ -19,6 +19,10 @@ public final class Tables {
 
     /** AE attributes: DB function that builds the metadata JSON from label_names and custom_column_1..5. */
     public static final String AE_ATTRIBUTE_METADATA_FUNCTION = "ae_attribute_metadata";
+    /** DB function for join normalize LIST: "a, b; c" -> {A,B,C} (trimmed, upper-cased, no blanks or duplicates). */
+    public static final String SPLIT_LIST_FUNCTION = "split_list";
+    /** DB function for join normalize NAME_LIST: "John A. Smith, Jane Doe" -> {JOHN SMITH, JANE DOE}. */
+    public static final String NAME_LIST_FUNCTION = "name_list_keys";
 
     private Tables() {
     }

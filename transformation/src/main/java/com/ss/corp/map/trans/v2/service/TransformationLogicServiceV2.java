@@ -257,6 +257,8 @@ public class TransformationLogicServiceV2 {
         String how = switch (String.valueOf(condition.getNormalize()).toUpperCase()) {
             case "TRIM", "TEXT" -> " (compared as trimmed text)";
             case "TRIM_UPPER", "TRIM_LOWER" -> " (trimmed, ignoring case)";
+            case "LIST" -> " (each side read as a list split on ',' or ';', ignoring case; any shared value matches)";
+            case "NAME_LIST" -> " (each side read as a list of names; matched on first + last name, ignoring case)";
             default -> "";
         };
         return join.getLeftAlias() + "." + condition.getLeftColumn() + " = " + join.getRightAlias() + "."
@@ -277,6 +279,8 @@ public class TransformationLogicServiceV2 {
             case "NOT_BLANK" -> "true when the source has a value, otherwise false";
             case "SPLIT_ARRAY" -> "split on commas into a list, each value trimmed, blanks dropped";
             case "FALLBACK" -> "trimmed; when blank, " + column.getConstantValue() + " is used instead";
+            case "EVIDENCE" -> column.getConstantValue() + " plus \"count\": the number of distinct "
+                    + column.getSourceColumn() + " values behind the row (rows are grouped by the business key)";
             default -> column.getTransform();
         };
     }
