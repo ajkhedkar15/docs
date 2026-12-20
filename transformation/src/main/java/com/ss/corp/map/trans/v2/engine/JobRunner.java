@@ -63,7 +63,11 @@ public class JobRunner {
         });
     }
 
-    /** The steps of a run, in order. Each step is one small method below. */
+    /**
+     * The steps of a run, in order. Each step is one small method below.
+     * KEEP IN SYNC with TransformationLogicServiceV2.steps: it explains these steps in plain English
+     * (GET /jobs/{jobCode}/logic), so add, remove or move a step there too.
+     */
     private RunResult runSteps(JobDefinition definition, String tranId, boolean dryRun) {
         JobConfig job = definition.job();
         lockJob(job);                                                        // 1. one run per job at a time
