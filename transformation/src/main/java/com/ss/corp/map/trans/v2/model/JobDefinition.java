@@ -56,6 +56,22 @@ public record JobDefinition(
         return ordered;
     }
 
+    /**
+     * The JOINED source that no join uses: a lookup table a handler reads (e.g. legal_entity_master for
+     * LE parent/child, auditable_entity for AE attributes). Its schema and table come from source config.
+     */
+    public SourceConfig referenceSource() {
+        List<String> joined = joins.stream().map(join -> alias(join.getRightAlias())).toList();
+        List<SourceConfig> unjoined = sources.stream()
+                .filter(source -> "JOINED".equals(source.getRole()) && !joined.contains(alias(source.getAlias())))
+                .toList();
+        if (unjoined.size() != 1) {
+            throw TransformationException.config("Job " + jobCode() + " needs exactly one JOINED source without a join"
+                    + " (the table its handler looks up), found " + unjoined.size());
+        }
+        return unjoined.getFirst();
+    }
+
     /** The conditions of one join, in id order. */
     public List<JoinCondition> conditionsOf(JoinConfig join) {
         return joinConditions.stream()

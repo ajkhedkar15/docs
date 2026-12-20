@@ -79,3 +79,8 @@ A new attribute type needs only config rows. Two generic features make that poss
 - Every attribute source uses `latest_mode = PER_KEY_LATEST` (latest as_of_date per key; ties are all kept).
 - Scripts: `demo/09_mapping_changes.sql` (functions, constraints, mapping tables, config of the 5 jobs; run on your DB),
   `demo/10_mapping_demo.sql` (local demo data; run before 09).
+- **No table names in Java.** Every source, target and lookup table comes from config. A handler's lookup table is
+  its job's one JOINED source without a join (`JobDefinition.referenceSource()`): `legal_entity_master` for
+  LE parent/child (now its own job `LE_PARENT_CHILD_MAPPING`, target `le_parent_child_mapping`) and `auditable_entity`
+  for AE attributes. Only the config schema (`Tables.SCHEMA`) is in code, because the JPA config entities need it.
+  Script: `demo/11_handler_tables_from_config.sql` (run after 09).

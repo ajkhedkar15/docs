@@ -99,6 +99,6 @@ INSERT INTO aur_transformation.transformation_dependency (job_code, depends_on_j
  ('EST_LE_MAPPING', 'EST_MASTER_LOAD'),
  ('EST_LE_MAPPING', 'LEGAL_ENTITY_MASTER_LOAD');
 
--- ---------- LE parent/child ----------
+-- ---------- LE parent/child (11_handler_tables_from_config.sql moves it to its own job) ----------
 UPDATE aur_transformation.transformation_job_config SET handler_key = 'le_parent_child'
 WHERE job_code = 'LEGAL_ENTITY_MASTER_LOAD';

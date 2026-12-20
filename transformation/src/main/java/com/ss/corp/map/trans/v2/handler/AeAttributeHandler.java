@@ -15,6 +15,7 @@ import com.ss.corp.map.trans.v2.engine.Sql;
 import com.ss.corp.map.trans.v2.engine.SqlStatement;
 import com.ss.corp.map.trans.v2.entity.ColumnConfig;
 import com.ss.corp.map.trans.v2.entity.JobConfig;
+import com.ss.corp.map.trans.v2.entity.SourceConfig;
 import com.ss.corp.map.trans.v2.entity.Tables;
 import com.ss.corp.map.trans.v2.exception.TransformationException;
 import com.ss.corp.map.trans.v2.exception.TransformationException.Type;
@@ -49,7 +50,6 @@ public class AeAttributeHandler implements JobHandler {
 
     static final String KEY = "ae_attribute";
     private static final String TAGS = "\"ae_attribute_tags\"";      // temp table, dropped at commit/rollback
-    private static final String AE_TABLE = "auditable_entity";        // FK parent, in the job's target schema
     private static final String MODIFIED_BY = "MAP_TRANSFORMATION";
     private static final String DEFAULT_INACTIVE_STATUS = "Inactive";
     private static final Set<String> METHODS = Set.of("DIRECT", "INDIRECT", "NAME");
@@ -223,7 +223,7 @@ public class AeAttributeHandler implements JobHandler {
         String sql = Sql.fill(BUILD_TAGS,
                 "tags", TAGS,
                 "sourceRows", source.sql(),
-                "aeTable", Sql.table(definition.job().getTargetSchema(), AE_TABLE),
+                "aeTable", lookupTable(definition),
                 "typeMapping", Sql.table(Tables.SCHEMA, Tables.AE_ATTRIBUTE_TYPE_MAPPING),
                 "metadataFunction", Sql.table(Tables.SCHEMA, Tables.AE_ATTRIBUTE_METADATA_FUNCTION));
         jdbc.update(sql, source.params());                           // params = the filter values
@@ -369,6 +369,12 @@ public class AeAttributeHandler implements JobHandler {
     // ---------------------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------------------
+
+    /** The AE table (FK parent), from the job's source config: its JOINED source without a join. */
+    private static String lookupTable(JobDefinition definition) {
+        SourceConfig ae = definition.referenceSource();
+        return Sql.table(ae.getSourceSchema(), ae.getSourceTable());
+    }
 
     /** "schema"."table" of the job's target (auditable_entity_attributes). */
     private static String target(JobConfig job) {

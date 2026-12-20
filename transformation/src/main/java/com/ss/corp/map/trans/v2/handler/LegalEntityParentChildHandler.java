@@ -15,8 +15,10 @@ import com.ss.corp.map.trans.v2.model.RunResult.HandlerError;
 import lombok.RequiredArgsConstructor;
 
 /**
- * Legal Entity parent/child (handler_key "le_parent_child"). Runs after the Legal Entity load, in the same
- * transaction, and rebuilds le_parent_child_mapping (in the job's target schema) from the DRIVER's latest snapshot.
+ * Legal Entity parent/child (job LE_PARENT_CHILD_MAPPING, load_mode HANDLER, handler_key "le_parent_child").
+ * Rebuilds the job's target table (le_parent_child_mapping) from the DRIVER's latest snapshot (archer legal
+ * entities). Children are checked against the job's lookup source (legal_entity_master). All table names come
+ * from config.
  * <ul>
  *   <li>Parent = oracle_internal_number of an ACTIVE entity.</li>
  *   <li>Children = child_legal_entities, written as "code - name; code - name; ...".</li>
@@ -31,7 +33,6 @@ import lombok.RequiredArgsConstructor;
 public class LegalEntityParentChildHandler implements JobHandler {
 
     static final String KEY = "le_parent_child";
-    static final String EDGE_TABLE = "le_parent_child_mapping";
     private static final int UNMATCHED_LIMIT = 1000;
 
     /** Splits child_legal_entities into one (parent, child code, child name) row per entry. */
@@ -75,18 +76,18 @@ public class LegalEntityParentChildHandler implements JobHandler {
         return new HandlerResult("edges=" + inserted + ", unresolvedChildren=" + unmatched.size(), unmatched);
     }
 
-    /** The edge table lives next to legal_entity_master, in the job's target schema. */
+    /** The edge table is the job's target (le_parent_child_mapping). */
     static String edgeTable(JobConfig job) {
-        return Sql.table(job.getTargetSchema(), EDGE_TABLE);
+        return Sql.table(job.getTargetSchema(), job.getTargetTable());
     }
 
-    /** INSERT_EDGES filled with the edge table, the master table and the DRIVER source (archer legal entities). */
+    /** INSERT_EDGES filled with the edge table, the master (lookup source) and the DRIVER (archer legal entities). */
     static String insertEdgesSql(JobDefinition definition) {
-        JobConfig job = definition.job();
         SourceConfig driver = definition.driver();
+        SourceConfig master = definition.referenceSource();
         return Sql.fill(INSERT_EDGES,
-                "edges", edgeTable(job),
-                "master", Sql.table(job.getTargetSchema(), job.getTargetTable()),
+                "edges", edgeTable(definition.job()),
+                "master", Sql.table(master.getSourceSchema(), master.getSourceTable()),
                 "source", Sql.table(driver.getSourceSchema(), driver.getSourceTable()),
                 "snapshot", Sql.quote(driver.getSnapshotColumn()));
     }
