@@ -1,0 +1,46 @@
+# Transformation V2
+
+A simpler rewrite of `aur_map_tran_svc`: config-driven jobs from controller to entity, in package
+`com.ss.corp.map.trans.v2`, so it can sit next to the old classes until they are removed.
+
+## How a run works
+
+```
+TransformationControllerV2        POST /api/v2/transformations/jobs/{jobCode}/run
+  -> TransformationJobServiceV2   opens the audit row, runs the job in the background
+     -> TransformationConfigServiceV2   reads job, sources, columns, filters, joins (JPA repositories)
+     -> JobRunner                 one transaction: lock, count, check sources, report, load, safety checks, deactivate
+        -> JobSql                 builds each SQL statement from the config (SqlPartsBuilder, SqlExpressions)
+     -> TransformationAuditServiceV2    closes the audit row, writes transformation_error rows
+```
+
+## Endpoints
+
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/api/v2/transformations/jobs/{jobCode}/run` | Start one job in the background; returns its tran_id |
+| POST | `/api/v2/transformations/run?jobType=MASTER\|MAPPING\|ALL` | Start all enabled jobs of a type, in dependency order |
+| POST | `/api/v2/transformations/jobs/{jobCode}/dry-run` | Run and roll back; returns the counts |
+| GET | `/api/v2/transformations/jobs/{jobCode}/sql` | The SQL the job would run |
+| GET | `/api/v2/transformations/jobs/{jobCode}/runs` | Last 20 runs |
+| GET | `/api/v2/transformations/runs/{tranId}` | One run's audit row |
+| GET | `/api/v2/transformations/runs/{tranId}/errors` | One run's error rows |
+
+## Copying into the real service
+
+Copy everything under `src/main/java/com/ss/corp/map/trans/v2/` **except** `TransformationV2Application.java`.
+Then check:
+1. `entity/Tables.java`: the schema of the config and audit tables (`aur_transformation` in DBeaver).
+2. `transformation.v2.excluded-jobs` in your application.yml (defaults to none). Set it to
+   `AE_MASTER_LOAD,AE_ATTRIBUTE_LOAD` while those jobs still need the old Java handlers.
+3. If your `@SpringBootApplication` limits `@EnableJpaRepositories` / `@EntityScan` packages, add
+   `com.ss.corp.map.trans.v2.repository` and `com.ss.corp.map.trans.v2.entity`.
+
+## Running it on its own
+
+```
+psql -d audit_ai_hub -f demo/01_config_tables.sql -f demo/02_target_tables.sql -f demo/03_sample_config_and_data.sql
+mvn spring-boot:run          # DB_URL / DB_USER / DB_PASSWORD, defaults to localhost postgres/postgres
+curl -X POST "localhost:8080/api/v2/transformations/run?jobType=ALL"
+```
+The demo seeds EST_MASTER_LOAD, LEGAL_ENTITY_MASTER_LOAD and EST_LE_MAPPING with their live config.

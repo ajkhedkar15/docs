@@ -1,0 +1,233 @@
+package com.ss.corp.map.trans.v2.engine;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+import com.ss.corp.map.trans.v2.engine.SqlExpressions.Normalize;
+import com.ss.corp.map.trans.v2.engine.SqlExpressions.Transform;
+import com.ss.corp.map.trans.v2.entity.ColumnConfig;
+import com.ss.corp.map.trans.v2.entity.FilterConfig;
+import com.ss.corp.map.trans.v2.entity.JobConfig;
+import com.ss.corp.map.trans.v2.entity.JoinCondition;
+import com.ss.corp.map.trans.v2.entity.JoinConfig;
+import com.ss.corp.map.trans.v2.entity.SourceConfig;
+import com.ss.corp.map.trans.v2.exception.TransformationException;
+import com.ss.corp.map.trans.v2.model.JobDefinition;
+
+/** Turns a {@link JobDefinition} into {@link SqlParts}. Pure string building: no database access. */
+final class SqlPartsBuilder {
+
+    private static final String SEPARATOR = "__";
+
+    private final JobDefinition definition;
+    private final String driver;
+    private final Map<String, Object> params = new LinkedHashMap<>();
+
+    private SqlPartsBuilder(JobDefinition definition) {
+        this.definition = definition;
+        this.driver = JobDefinition.alias(definition.driver().getAlias());
+    }
+
+    /** Builds all the parts for one job. */
+    static SqlParts build(JobDefinition definition) {
+        return new SqlPartsBuilder(definition).build();
+    }
+
+    /** {@code s."alias__column"}: how a source column is referenced after the join. */
+    static String ref(String alias, String column) {
+        return SqlParts.ROW + "." + Sql.quote(alias + SEPARATOR + column);
+    }
+
+    /** Builds each part in turn and puts them together. */
+    private SqlParts build() {
+        String sourceCtes = sourceCtes();
+        String relation = joinedRelation();
+        Map<String, String> columns = columnExpressions();
+        List<ColumnConfig> keys = definition.keyColumns();
+        List<String> keyColumns = keys.stream().map(ColumnConfig::getTargetColumn).toList();
+        List<String> keyExprs = keyColumns.stream().map(columns::get).toList();
+        List<String> orderBy = new ArrayList<>(keyExprs);
+        orderBy.addAll(latestRowOrder());
+        return new SqlParts(sourceCtes, relation, columns, keyColumns, keyExprs, keyNotBlank(keys),
+                driverFilters(), orderBy, params);
+    }
+
+    // Sources
+
+    /** One CTE per source: {@code src_le AS (...)}. Filters of JOINED sources go inside their CTE. */
+    private String sourceCtes() {
+        List<String> ctes = new ArrayList<>();
+        for (SourceConfig source : definition.sourcesInJoinOrder()) {
+            String alias = JobDefinition.alias(source.getAlias());
+            // Driver filters are applied later on "s". Joined filters stay inside the CTE,
+            // so a LEFT JOIN still keeps driver rows that have no match.
+            List<String> filters = alias.equals(driver) ? List.of() : sourceFilters(alias);
+            ctes.add("src_" + alias + " AS (" + currentRows(source, filters) + ")");
+        }
+        return String.join(",\n", ctes);
+    }
+
+    /** The rows of one source that count as "current", plus its filters. */
+    static String currentRows(SourceConfig source, List<String> filters) {
+        String table = Sql.table(source.getSourceSchema(), source.getSourceTable());
+        String sql = switch (source.getLatestMode()) {
+            case "ALL_ROWS" -> "SELECT t.* FROM " + table + " t WHERE TRUE";
+            case "COMPLETE_SNAPSHOT" -> completeSnapshotRows(source, table);
+            case "PER_KEY_LATEST" -> perKeyLatestRows(source, table);
+            default -> throw TransformationException.config("Unsupported latest_mode: " + source.getLatestMode());
+        };
+        return filters.isEmpty() ? sql : sql + " AND " + String.join(" AND ", filters);
+    }
+
+    /** Only rows of the latest snapshot date: snapshot_column = MAX(snapshot_column). */
+    private static String completeSnapshotRows(SourceConfig source, String table) {
+        String snapshot = Sql.quote(source.getSnapshotColumn());
+        return "SELECT t.* FROM " + table + " t WHERE t." + snapshot
+                + " = (SELECT MAX(m." + snapshot + ") FROM " + table + " m)";
+    }
+
+    /** The latest row(s) of each source key. Ties are kept so duplicates stay visible. */
+    private static String perKeyLatestRows(SourceConfig source, String table) {
+        String key = "TRIM(x." + Sql.quote(source.getBusinessKeyColumn()) + "::text)";
+        String order = "x." + Sql.quote(source.getSnapshotColumn()) + " DESC NULLS LAST";
+        return "SELECT t.* FROM (SELECT x.*, RANK() OVER (PARTITION BY " + key + " ORDER BY " + order
+                + ") AS map_latest_rank FROM " + table + " x WHERE NULLIF(" + key + ", '') IS NOT NULL) t"
+                + " WHERE t.map_latest_rank = 1";
+    }
+
+    /** Filters configured on one source, written against its raw columns {@code t."col"}. */
+    private List<String> sourceFilters(String alias) {
+        List<String> filters = new ArrayList<>();
+        for (FilterConfig filter : definition.filters()) {
+            if (definition.aliasOrDriver(filter.getSourceAlias()).equals(alias)) {
+                filters.add(SqlExpressions.filter("t." + Sql.quote(filter.getSourceColumn()), filter, params));
+            }
+        }
+        return filters;
+    }
+
+    // Joins
+
+    /** {@code (SELECT le."col" AS "le__col", ... FROM src_le le LEFT JOIN src_msi_le msi_le ON ...) s} */
+    private String joinedRelation() {
+        List<String> select = new ArrayList<>();
+        usedColumns().forEach((alias, columns) -> columns.forEach(column ->
+                select.add(alias + "." + Sql.quote(column) + " AS " + Sql.quote(alias + SEPARATOR + column))));
+
+        StringBuilder from = new StringBuilder("src_" + driver + " " + driver);
+        for (JoinConfig join : definition.joins()) {
+            String right = JobDefinition.alias(join.getRightAlias());
+            String joinType = "LEFT".equalsIgnoreCase(join.getJoinType()) ? "LEFT JOIN" : "INNER JOIN";
+            from.append("\n        ").append(joinType).append(" src_").append(right).append(' ').append(right)
+                    .append(" ON ").append(joinCondition(join));
+        }
+        return "(SELECT " + String.join(", ", select) + "\n        FROM " + from + ") " + SqlParts.ROW;
+    }
+
+    /** All conditions of one join, ANDed. Both sides are normalized the same way. */
+    private String joinCondition(JoinConfig join) {
+        List<String> conditions = new ArrayList<>();
+        for (JoinCondition condition : definition.conditionsOf(join)) {
+            Normalize normalize = SqlExpressions.parse(Normalize.class, condition.getNormalize(), "join normalize");
+            String left = JobDefinition.alias(join.getLeftAlias()) + "." + Sql.quote(condition.getLeftColumn());
+            String right = JobDefinition.alias(join.getRightAlias()) + "." + Sql.quote(condition.getRightColumn());
+            conditions.add(SqlExpressions.normalize(left, normalize) + " = " + SqlExpressions.normalize(right, normalize));
+        }
+        if (conditions.isEmpty()) {
+            throw TransformationException.config("Join " + join.getId() + " of " + definition.jobCode() + " has no conditions");
+        }
+        return String.join(" AND ", conditions);
+    }
+
+    /** Per alias, the source columns the statements use: mapped columns, filter columns, latest_row_order columns. */
+    private Map<String, Set<String>> usedColumns() {
+        Map<String, Set<String>> used = new LinkedHashMap<>();
+        for (ColumnConfig column : definition.columns()) {
+            if (!"CONSTANT".equals(column.getTransform())) {
+                add(used, definition.aliasOrDriver(column.getSourceAlias()), column.getSourceColumn());
+            }
+        }
+        for (FilterConfig filter : definition.filters()) {
+            add(used, definition.aliasOrDriver(filter.getSourceAlias()), filter.getSourceColumn());
+        }
+        for (String[] order : parseLatestRowOrder(definition.job())) {
+            add(used, driver, order[0]);
+        }
+        return used;
+    }
+
+    /** Adds a column to an alias's set (keeps order, no duplicates). */
+    private static void add(Map<String, Set<String>> map, String alias, String column) {
+        map.computeIfAbsent(alias, key -> new LinkedHashSet<>()).add(column);
+    }
+
+    // Columns, keys, filters, ordering
+
+    /** Target column -> SQL expression. CONSTANT columns become bound parameters named c_<target>. */
+    private Map<String, String> columnExpressions() {
+        Map<String, String> expressions = new LinkedHashMap<>();
+        for (ColumnConfig column : definition.columns()) {
+            Transform transform = SqlExpressions.parse(Transform.class, column.getTransform(), "transform");
+            if (transform == Transform.CONSTANT) {
+                params.put("c_" + column.getTargetColumn(), column.getConstantValue());
+                expressions.put(column.getTargetColumn(), ":c_" + column.getTargetColumn());
+            } else {
+                String ref = ref(definition.aliasOrDriver(column.getSourceAlias()), column.getSourceColumn());
+                expressions.put(column.getTargetColumn(), SqlExpressions.transform(ref, transform));
+            }
+        }
+        return expressions;
+    }
+
+    /** "every key column is present", e.g. {@code NULLIF(TRIM(s."le__oracle_internal_number"::text), '') IS NOT NULL}. */
+    private String keyNotBlank(List<ColumnConfig> keys) {
+        List<String> checks = new ArrayList<>();
+        for (ColumnConfig key : keys) {
+            Transform transform = SqlExpressions.parse(Transform.class, key.getTransform(), "transform");
+            String ref = transform == Transform.CONSTANT ? null
+                    : ref(definition.aliasOrDriver(key.getSourceAlias()), key.getSourceColumn());
+            checks.add(SqlExpressions.notBlank(ref, transform));
+        }
+        return checks.size() == 1 ? checks.getFirst() : "(" + String.join(" AND ", checks) + ")";
+    }
+
+    /** Filters configured on the DRIVER, written against the joined row set {@code s}. */
+    private List<String> driverFilters() {
+        List<String> filters = new ArrayList<>();
+        for (FilterConfig filter : definition.filters()) {
+            if (definition.aliasOrDriver(filter.getSourceAlias()).equals(driver)) {
+                filters.add(SqlExpressions.filter(ref(driver, filter.getSourceColumn()), filter, params));
+            }
+        }
+        return filters;
+    }
+
+    /** latest_row_order as ORDER BY terms on {@code s}, e.g. {@code s."le__as_of_date" DESC NULLS LAST}. */
+    private List<String> latestRowOrder() {
+        return parseLatestRowOrder(definition.job()).stream()
+                .map(order -> ref(driver, order[0]) + " " + order[1] + " NULLS LAST")
+                .toList();
+    }
+
+    /** "col [ASC|DESC], ..." as {column, direction} pairs. Direction defaults to DESC. */
+    private static List<String[]> parseLatestRowOrder(JobConfig job) {
+        List<String[]> result = new ArrayList<>();
+        if (job.getLatestRowOrder() == null || job.getLatestRowOrder().isBlank()) {
+            return result;
+        }
+        for (String part : job.getLatestRowOrder().split(",")) {
+            String[] tokens = part.trim().split("\\s+");
+            String direction = tokens.length == 2 ? tokens[1].toUpperCase(Locale.ROOT) : "DESC";
+            if (tokens.length > 2 || !(direction.equals("ASC") || direction.equals("DESC"))) {
+                throw TransformationException.config("latest_row_order '" + part.trim() + "' must be '<column> [ASC|DESC]'");
+            }
+            result.add(new String[] {tokens[0], direction});
+        }
+        return result;
+    }
+}
