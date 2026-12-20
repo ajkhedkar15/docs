@@ -102,8 +102,8 @@ UPDATE aur_transformation.transformation_job_config
  WHERE job_code = 'AE_ATTRIBUTE_LOAD';
 
 -- 5. Columns the handler also needs: label_names and custom_column_1..5 (for metadata and INDIRECT matching).
-INSERT INTO aur_transformation.transformation_column_config (id, job_code, source_alias, source_column, target_column, transform)
-SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_column_config) + row_number() OVER (), 'AE_ATTRIBUTE_LOAD', 'AE_ATTR', c, c, 'NULLIF_EMPTY'
+INSERT INTO aur_transformation.transformation_column_config (updated_at, id, job_code, source_alias, source_column, target_column, transform)
+SELECT CURRENT_TIMESTAMP, (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_column_config) + row_number() OVER (), 'AE_ATTRIBUTE_LOAD', 'AE_ATTR', c, c, 'NULLIF_EMPTY'
 FROM unnest(ARRAY['label_names', 'custom_column_1', 'custom_column_2', 'custom_column_3', 'custom_column_4',
                   'custom_column_5']) AS c
 WHERE NOT EXISTS (SELECT 1 FROM aur_transformation.transformation_column_config

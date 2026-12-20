@@ -48,8 +48,8 @@ UPDATE aur_transformation.transformation_column_config
    SET transform = 'FALLBACK', constant_value = 'ae_name'
  WHERE job_code = 'AE_MASTER_LOAD' AND target_column = 'ae_desc';
 
-INSERT INTO aur_transformation.transformation_column_config (id, job_code, source_alias, source_column, target_column, transform)
-SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_column_config) + row_number() OVER (), 'AE_MASTER_LOAD', 'AE', 'ae_owner_name', 'ae_owner', 'SPLIT_ARRAY'
+INSERT INTO aur_transformation.transformation_column_config (updated_at, id, job_code, source_alias, source_column, target_column, transform)
+SELECT CURRENT_TIMESTAMP, (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_column_config) + row_number() OVER (), 'AE_MASTER_LOAD', 'AE', 'ae_owner_name', 'ae_owner', 'SPLIT_ARRAY'
 WHERE NOT EXISTS (SELECT 1 FROM aur_transformation.transformation_column_config
                   WHERE job_code = 'AE_MASTER_LOAD' AND target_column = 'ae_owner');
 

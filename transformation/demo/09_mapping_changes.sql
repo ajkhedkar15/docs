@@ -144,8 +144,8 @@ DELETE FROM aur_transformation.transformation_job_config WHERE job_code IN ('EST
 
 -- Target schema = the schema of the existing EST_LE_MAPPING target (copied from config, not typed in).
 INSERT INTO aur_transformation.transformation_job_config
- (job_code, module_code, entity_type, job_type, target_schema, target_table, business_key_column, load_mode, max_drop_percent, enabled)
-SELECT v.job_code, 'ATTRIBUTE_TAGGING', v.entity_type, 'MAPPING', le.target_schema, v.target_table, v.business_key, 'SYNC', 20, true
+ (config_version, updated_at, job_code, module_code, entity_type, job_type, target_schema, target_table, business_key_column, load_mode, max_drop_percent, enabled)
+SELECT 1, CURRENT_TIMESTAMP, v.job_code, 'ATTRIBUTE_TAGGING', v.entity_type, 'MAPPING', le.target_schema, v.target_table, v.business_key, 'SYNC', 20, true
 FROM aur_transformation.transformation_job_config le, (VALUES
  ('EST_APPLICATION_MAPPING', 'EST_APPLICATION', 'est_application_mapping', '{business_function_id,app_code}'::text[]),
  ('EST_MODEL_MAPPING',       'EST_MODEL',       'est_model_mapping',       '{business_function_id,model_id}'::text[]),
@@ -164,8 +164,8 @@ WITH src AS (SELECT 'audit_foundational'::text AS schema_name,
                     (SELECT target_schema FROM aur_transformation.transformation_job_config
                      WHERE job_code = 'EST_MASTER_LOAD') AS master_schema)
 INSERT INTO aur_transformation.transformation_source_config
- (id, job_code, alias, source_schema, source_table, role, business_key_column, latest_mode, snapshot_column)
-SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_source_config) + row_number() OVER (), v.job_code, v.alias, CASE WHEN v.is_source THEN src.schema_name ELSE src.master_schema END,
+ (enabled, updated_at, id, job_code, alias, source_schema, source_table, role, business_key_column, latest_mode, snapshot_column)
+SELECT true, CURRENT_TIMESTAMP, (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_source_config) + row_number() OVER (), v.job_code, v.alias, CASE WHEN v.is_source THEN src.schema_name ELSE src.master_schema END,
        v.source_table, v.role, v.business_key_column, v.latest_mode, v.snapshot_column
 FROM src, (VALUES
  ('EST_APPLICATION_MAPPING', 'APP',  false, 'application_master',            'DRIVER', NULL,                    'ALL_ROWS',          NULL),
@@ -191,8 +191,8 @@ FROM src, (VALUES
 
 -- Joins: every condition uses LIST, so one value or a comma list both work.
 -- A side may name several columns ("a, b"): their values form one list (Applications: SME + SVP ids).
-INSERT INTO aur_transformation.transformation_join_config (id, job_code, join_ordinal, left_alias, right_alias, join_type)
-SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_join_config) + row_number() OVER (), v.*
+INSERT INTO aur_transformation.transformation_join_config (updated_at, id, job_code, join_ordinal, left_alias, right_alias, join_type)
+SELECT CURRENT_TIMESTAMP, (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_join_config) + row_number() OVER (), v.*
 FROM (VALUES
 ('EST_APPLICATION_MAPPING', 1, 'APP',   'AIW',  'INNER'),
  ('EST_APPLICATION_MAPPING', 2, 'AIW',   'EMP',  'INNER'),
@@ -210,8 +210,8 @@ FROM (VALUES
 
 -- left_format / right_format say what each side holds. Change one value when a source improves,
 -- e.g. model_owners FIRST_LAST -> EMPLOYEE_ID once RMG has owner ids.
-INSERT INTO aur_transformation.transformation_join_condition (id, join_id, left_column, right_column, normalize, left_format, right_format)
-SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_join_condition) + row_number() OVER (), j.id, v.left_column, v.right_column, 'LIST', v.left_format, v.right_format
+INSERT INTO aur_transformation.transformation_join_condition (updated_at, id, join_id, left_column, right_column, normalize, left_format, right_format)
+SELECT CURRENT_TIMESTAMP, (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_join_condition) + row_number() OVER (), j.id, v.left_column, v.right_column, 'LIST', v.left_format, v.right_format
 FROM (VALUES
  ('EST_APPLICATION_MAPPING', 1, 'app_code',              'application_code',     'VALUE',       'VALUE'),
  ('EST_APPLICATION_MAPPING', 2, 'business_sme_emp_id, business_authorizing_svp_emp_id', 'employee_id', 'EMPLOYEE_ID', 'EMPLOYEE_ID'),
@@ -229,8 +229,8 @@ FROM (VALUES
 JOIN aur_transformation.transformation_join_config j ON j.job_code = v.job_code AND j.join_ordinal = v.join_ordinal;
 
 -- Filters: active masters and ESTs, active employees.
-INSERT INTO aur_transformation.transformation_filter_config (id, job_code, source_alias, source_column, operator, filter_values)
-SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_filter_config) + row_number() OVER (), v.*
+INSERT INTO aur_transformation.transformation_filter_config (case_insensitive, updated_at, id, job_code, source_alias, source_column, operator, filter_values)
+SELECT true, CURRENT_TIMESTAMP, (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_filter_config) + row_number() OVER (), v.*
 FROM (VALUES
 ('EST_APPLICATION_MAPPING', 'APP',   'is_active',       'EQ', '{true}'::text[]),
  ('EST_APPLICATION_MAPPING', 'EMP',   'employee_status', 'EQ', '{A}'::text[]),
@@ -251,8 +251,8 @@ FROM (VALUES
 -- Columns: the pair (business key) plus evidence.
 -- EVIDENCE counts distinct values of its source column. RUS.list__risk_instances is the shared risk
 -- instance id the LIST join produced (LIST adds a "list__<column>" value column to the source).
-INSERT INTO aur_transformation.transformation_column_config (id, job_code, source_alias, source_column, target_column, transform, constant_value)
-SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_column_config) + row_number() OVER (), v.*
+INSERT INTO aur_transformation.transformation_column_config (updated_at, id, job_code, source_alias, source_column, target_column, transform, constant_value)
+SELECT CURRENT_TIMESTAMP, (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_column_config) + row_number() OVER (), v.*
 FROM (VALUES
 ('EST_APPLICATION_MAPPING', 'EST',   'est_business_func_id', 'business_function_id', 'DIRECT', NULL),
  ('EST_APPLICATION_MAPPING', 'APP',   'app_code',             'app_code',             'DIRECT', NULL),
@@ -294,15 +294,15 @@ FROM aur_transformation.transformation_join_config j
 WHERE j.id = c.join_id AND j.job_code = 'EST_LE_MAPPING';
 
 DELETE FROM aur_transformation.transformation_filter_config WHERE job_code = 'EST_LE_MAPPING' AND source_alias = 'LE';
-INSERT INTO aur_transformation.transformation_filter_config (id, job_code, source_alias, source_column, operator, filter_values)
-SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_filter_config) + row_number() OVER (), v.*
+INSERT INTO aur_transformation.transformation_filter_config (case_insensitive, updated_at, id, job_code, source_alias, source_column, operator, filter_values)
+SELECT true, CURRENT_TIMESTAMP, (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_filter_config) + row_number() OVER (), v.*
 FROM (VALUES
 ('EST_LE_MAPPING', 'LE', 'is_active', 'EQ', '{true}'::text[])
 ) AS v(job_code, source_alias, source_column, operator, filter_values);
 
 DELETE FROM aur_transformation.transformation_column_config WHERE job_code = 'EST_LE_MAPPING' AND target_column = 'evidence';
-INSERT INTO aur_transformation.transformation_column_config (id, job_code, source_alias, source_column, target_column, transform, constant_value)
-SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_column_config) + row_number() OVER (), v.*
+INSERT INTO aur_transformation.transformation_column_config (updated_at, id, job_code, source_alias, source_column, target_column, transform, constant_value)
+SELECT CURRENT_TIMESTAMP, (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_column_config) + row_number() OVER (), v.*
 FROM (VALUES
 ('EST_LE_MAPPING', 'EMP', 'employee_id', 'evidence', 'EVIDENCE',
         '{"ruleCode": "EST_LE_MAPPING", "relationshipPath": "EST -> Employee -> Legal Entity", "source": "archer_or_employee_mapping_g"}')
