@@ -186,9 +186,9 @@ public class JobSql {
         return new SqlStatement("DELETE FROM " + targetTable(job), Map.of());
     }
 
-    /** Masters use is_active, mapping tables use active_flag. */
+    /** Every target (master and mapping) marks current rows with is_active; deactivated_on says when it went false. */
     static String activeColumn(JobConfig job) {
-        return "MAPPING".equalsIgnoreCase(job.getJobType()) ? "active_flag" : "is_active";
+        return "is_active";
     }
 
     // ---------------------------------------------------------------------------------
