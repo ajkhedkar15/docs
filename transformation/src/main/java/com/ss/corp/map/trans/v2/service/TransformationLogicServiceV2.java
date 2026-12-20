@@ -116,9 +116,12 @@ public class TransformationLogicServiceV2 {
         return "Delete all rows in " + target(definition.job()) + " (undone if a later step fails).";
     }
 
-    /** 7. The load itself. */
+    /** 7. The load itself. Skipped for load_mode HANDLER: the handler writes the target. */
     private String loadStep(JobDefinition definition) {
         JobConfig job = definition.job();
+        if (handlerWritesTarget(job)) {
+            return null;
+        }
         String key = String.join(" + ", businessKey(job));
         String how = "FULL_RELOAD".equals(job.getLoadMode())
                 ? "Insert one row per " + key + " into " + target(job)
@@ -129,6 +132,9 @@ public class TransformationLogicServiceV2 {
     /** 8. Checks after the load. A failed check rolls everything back, so a bad feed never wipes good data. */
     private String safetyCheckStep(JobDefinition definition) {
         JobConfig job = definition.job();
+        if (handlerWritesTarget(job)) {
+            return null;
+        }
         List<String> checks = new ArrayList<>();
         if (!"UPSERT".equals(job.getLoadMode())) {
             checks.add("the load gives 0 rows while the target has data");
@@ -158,6 +164,10 @@ public class TransformationLogicServiceV2 {
         String key = definition.job().getHandlerKey();
         if (key == null || key.isBlank()) {
             return null;
+        }
+        if (handlerWritesTarget(definition.job())) {
+            return "Handler " + key + " writes " + target(definition.job()) + " from the rows above (load_mode HANDLER)"
+                    + (handlers.find(key).isPresent() ? "." : ", but it has no V2 handler yet, so the run fails.");
         }
         return handlers.find(key).isPresent()
                 ? "Run handler " + key + " for the rules that config can't express."
@@ -269,6 +279,11 @@ public class TransformationLogicServiceV2 {
             case "FALLBACK" -> "trimmed; when blank, " + column.getConstantValue() + " is used instead";
             default -> column.getTransform();
         };
+    }
+
+    /** True for load_mode HANDLER, where the handler (not the engine) writes the target. */
+    private static boolean handlerWritesTarget(JobConfig job) {
+        return "HANDLER".equals(job.getLoadMode());
     }
 
     /** schema.table of the target. */

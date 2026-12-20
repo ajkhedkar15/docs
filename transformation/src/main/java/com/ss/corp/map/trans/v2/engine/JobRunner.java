@@ -72,6 +72,9 @@ public class JobRunner {
     private RunResult runSteps(JobDefinition definition, String tranId, boolean dryRun) {
         JobConfig job = definition.job();
         lockJob(job);                                                        // 1. one run per job at a time
+        if ("HANDLER".equals(job.getLoadMode())) {
+            return runHandlerJob(definition, tranId, dryRun);                // steps 3, 4, 5, 10 only
+        }
         int existing = countActiveRows(job);                                 // 2. baseline for the safety checks
         Map<String, String> snapshots = checkSources(definition);            // 3. the driver must have data
         Sample<String> duplicates = findDuplicateKeys(definition);           // 4. report only
@@ -91,6 +94,25 @@ public class JobRunner {
                 fullReload ? existing : 0, snapshots, duplicates, rejected, new ArrayList<>(),
                 new ArrayList<>(), dryRun);
         runHandler(definition, tranId, result);                              // 10. optional extra step
+        return result;
+    }
+
+    /**
+     * load_mode HANDLER: the engine reads and checks the source (steps 3-5) and the handler writes the target
+     * (step 10). Steps 2 and 6-9 are skipped because the handler owns the target table.
+     */
+    private RunResult runHandlerJob(JobDefinition definition, String tranId, boolean dryRun) {
+        Map<String, String> snapshots = checkSources(definition);           // 3.
+        Sample<String> duplicates = findDuplicateKeys(definition);          // 4.
+        Sample<RejectedRow> rejected = findRejectedRows(definition);        // 5.
+        String key = definition.job().getHandlerKey();
+        JobHandler handler = handlers.find(key).orElseThrow(() -> TransformationException.config(
+                "Job " + definition.jobCode() + " has load_mode HANDLER but no V2 handler for handler_key " + key));
+        HandlerResult outcome = handler.afterLoad(definition, tranId);      // 10.
+        RunResult result = new RunResult(0, outcome.inserted(), outcome.updated(), outcome.unchanged(), 0,
+                outcome.deactivated(), 0, snapshots, duplicates, rejected, new ArrayList<>(), new ArrayList<>(), dryRun);
+        result.warnings().add("handler " + key + ": " + outcome.summary());
+        result.handlerErrors().addAll(outcome.errors());
         return result;
     }
 

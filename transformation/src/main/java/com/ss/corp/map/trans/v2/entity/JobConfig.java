@@ -49,7 +49,7 @@ public class JobConfig {
     @Column(name = "latest_row_order")
     private String latestRowOrder;
 
-    /** SYNC, UPSERT or FULL_RELOAD. */
+    /** SYNC, UPSERT, FULL_RELOAD, or HANDLER (the job's handler writes the target; the engine only reads the source). */
     @Column(name = "load_mode")
     private String loadMode;
 

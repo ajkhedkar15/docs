@@ -73,7 +73,7 @@ CREATE TABLE IF NOT EXISTS aur_transformation.transformation_job_config (
         AND array_position(business_key_column, ''::text) IS NULL),
     CONSTRAINT transformation_job_config_config_version_check CHECK (config_version >= 1),
     CONSTRAINT transformation_job_config_job_type_check CHECK (job_type IN ('MASTER', 'MAPPING')),
-    CONSTRAINT transformation_job_config_load_mode_check CHECK (load_mode IN ('SYNC', 'UPSERT', 'FULL_RELOAD')),
+    CONSTRAINT transformation_job_config_load_mode_check CHECK (load_mode IN ('SYNC', 'UPSERT', 'FULL_RELOAD', 'HANDLER')),
     CONSTRAINT transformation_job_config_max_drop_percent_check CHECK (max_drop_percent >= 0 AND max_drop_percent <= 100),
     CONSTRAINT transformation_job_config_min_row_count_check CHECK (min_row_count >= 0)
 );

@@ -59,6 +59,21 @@ public class JobSql {
     }
 
     /**
+     * For load_mode HANDLER: the WITH clause that defines {@code src}, the source rows after filters and column
+     * config (one row per business key, columns named by target_column). A handler appends its own SELECT to it.
+     */
+    public SqlStatement sourceRows(JobDefinition definition) {
+        SqlParts parts = SqlPartsBuilder.build(definition);
+        String sql = Sql.fill("""
+                WITH {sources},
+                {src}
+                """,
+                "sources", parts.sourceCtes(),
+                "src", firstRowPerKey(parts));
+        return new SqlStatement(sql, parts.params());
+    }
+
+    /**
      * The load: one INSERT ... SELECT that writes every row and returns its own counts.
      * {@code prev} is the target before the statement; comparing it with {@code loaded} gives
      * inserted / updated / unchanged / reactivated. FULL_RELOAD has no ON CONFLICT (the target was emptied first).

@@ -7,8 +7,8 @@ import com.ss.corp.map.trans.v2.exception.TransformationException;
 /** Tiny helpers for writing SQL text safely. */
 public final class Sql {
 
-    /** Lower-case PostgreSQL names only: letters, digits, underscore, max 63 characters. */
-    private static final Pattern VALID_NAME = Pattern.compile("^[a-z_][a-z0-9_]{0,62}$");
+    /** PostgreSQL names: letters (any case, e.g. "locationId"), digits, underscore, max 63 characters. */
+    private static final Pattern VALID_NAME = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]{0,62}$");
 
     private Sql() {
     }

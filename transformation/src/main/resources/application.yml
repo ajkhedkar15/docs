@@ -11,8 +11,8 @@ spring:
 
 transformation:
   v2:
-    # Jobs V2 does not run yet (they still need the old Java handlers).
-    excluded-jobs: AE_ATTRIBUTE_LOAD
+    # Jobs V2 must not run yet, comma separated (e.g. a job that still needs an old Java handler).
+    excluded-jobs: ""
 
 logging:
   level:

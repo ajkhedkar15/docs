@@ -54,3 +54,13 @@ The demo seeds EST_MASTER_LOAD, LEGAL_ENTITY_MASTER_LOAD and EST_LE_MAPPING with
 - **LE parent/child** is a handler (`le_parent_child`, `LegalEntityParentChildHandler`). It rebuilds `le_parent_child_mapping`; unresolved children are UNMATCHED error rows.
 - **Error rows** are saved after the audit row in their own transaction; if that fails, the run stays SUCCESS with a warning.
 - **GET /jobs/{jobCode}/logic** explains a job in plain English, from config.
+
+### AE attributes (AE_ATTRIBUTE_LOAD, handler `ae_attribute`)
+- New `load_mode = HANDLER`: the engine reads the source with the job's filters and column config and reports
+  blank/duplicate keys; the handler writes the target. Steps 2 and 6-9 are skipped.
+- `AeAttributeHandler` runs 5 SQL steps: build tags (temp table, type mapping, metadata JSON from label_names),
+  resolve each tag against its master (one UPDATE per rule), upsert on the natural key (M7 only, version + 1),
+  inactivate removed tags (limited by max_drop_percent), report UNMATCHED / AMBIGUOUS / unknown-AE tags.
+- Config: `aur_transformation.ae_attribute_type_mapping` (replaces AttributeTypeMappingEnum) and
+  `aur_transformation.ae_attribute_resolution_config`. Schema name lives only in `Tables.SCHEMA`.
+- Scripts: `demo/06_ae_attribute_demo.sql` (local demo data), `demo/07_ae_attribute_changes.sql` (run on your DB).
