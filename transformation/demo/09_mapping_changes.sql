@@ -266,7 +266,7 @@ FROM (VALUES
  ('EST_APPLICATION_MAPPING', 2, 'business_sme_emp_id, business_authorizing_svp_emp_id', 'employee_id', 'EMPLOYEE_ID', 'EMPLOYEE_ID'),
  ('EST_APPLICATION_MAPPING', 3, 'service_id',            'est_service_id',       'VALUE',       'VALUE'),
  ('EST_MODEL_MAPPING',       1, 'model_id',              'model_id',             'VALUE',       'VALUE'),
- ('EST_MODEL_MAPPING',       2, 'model_owners',          'employee_name',        'FIRST_LAST',  'LAST_FIRST'),  -- check employee_name format
+ ('EST_MODEL_MAPPING',       2, 'model_owners',          'employee_name',        'FIRST_ONLY',  'FIRST_LAST'),  -- RMG has first names, Archer 'First Last'
  ('EST_MODEL_MAPPING',       3, 'service_id',            'est_service_id',       'VALUE',       'VALUE'),
  ('EST_THIRD_PARTY_MAPPING', 1, 'trpm_id',               'engagement_id',        'VALUE',       'VALUE'),
  ('EST_THIRD_PARTY_MAPPING', 2, 'engagement_manager_id', 'employee_id',          'EMPLOYEE_ID', 'EMPLOYEE_ID'),
