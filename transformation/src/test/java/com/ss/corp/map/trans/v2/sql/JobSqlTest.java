@@ -1,4 +1,4 @@
-package com.ss.corp.map.trans.v2.engine;
+package com.ss.corp.map.trans.v2.sql;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -15,6 +15,7 @@ import com.ss.corp.map.trans.v2.entity.JoinCondition;
 import com.ss.corp.map.trans.v2.entity.JoinConfig;
 import com.ss.corp.map.trans.v2.entity.SourceConfig;
 import com.ss.corp.map.trans.v2.exception.TransformationException;
+import com.ss.corp.map.trans.v2.engine.JobRunner;
 import com.ss.corp.map.trans.v2.model.JobDefinition;
 
 /** Checks the SQL V2 builds for a Legal Entity style job (driver + LEFT join + filter). No database needed. */

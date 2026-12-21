@@ -25,6 +25,8 @@ import com.ss.corp.map.trans.v2.model.JobDefinition;
 import com.ss.corp.map.trans.v2.model.RunResult;
 import com.ss.corp.map.trans.v2.model.RunResult.RejectedRow;
 import com.ss.corp.map.trans.v2.model.RunResult.Sample;
+import com.ss.corp.map.trans.v2.sql.JobSql;
+import com.ss.corp.map.trans.v2.sql.SqlStatement;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -36,7 +38,6 @@ import lombok.extern.slf4j.Slf4j;
 @Component
 public class JobRunner {
 
-    private static final String LOCK_SQL = "SELECT pg_try_advisory_xact_lock(hashtext(:lockKey))";
 
     private final JobSql jobSql;
     private final JobHandlerRegistry handlers;
@@ -145,7 +146,7 @@ public class JobRunner {
 
     /** 1. Transaction-level advisory lock, released at commit/rollback. A second run of the same job fails fast. */
     private void lockJob(JobConfig job) {
-        Boolean locked = jdbc.queryForObject(LOCK_SQL,
+        Boolean locked = jdbc.queryForObject(JobSql.LOCK_SQL,
                 new MapSqlParameterSource("lockKey", "map-trans-job:" + job.getJobCode()), Boolean.class);
         if (!Boolean.TRUE.equals(locked)) {
             throw new TransformationException(Type.ALREADY_RUNNING, "Job " + job.getJobCode() + " is already running");
@@ -230,7 +231,7 @@ public class JobRunner {
      * 8. Safety checks after the load. Throwing rolls back the load (and the FULL_RELOAD delete),
      * so an empty or broken feed can never wipe good data.
      */
-    static void checkRowCounts(JobConfig job, int existing, int loaded) {
+    public static void checkRowCounts(JobConfig job, int existing, int loaded) {
         boolean removesMissingRows = !"UPSERT".equals(job.getLoadMode());
         if (removesMissingRows && loaded == 0 && existing > 0) {
             throw new TransformationException(Type.FEED_INCOMPLETE, "Job " + job.getJobCode() + " produced 0 rows but the"

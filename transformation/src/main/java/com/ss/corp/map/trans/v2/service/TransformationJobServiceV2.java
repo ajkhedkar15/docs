@@ -9,8 +9,8 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import com.ss.corp.map.trans.v2.engine.JobRunner;
-import com.ss.corp.map.trans.v2.engine.JobSql;
-import com.ss.corp.map.trans.v2.engine.SqlStatement;
+import com.ss.corp.map.trans.v2.sql.JobSql;
+import com.ss.corp.map.trans.v2.sql.SqlStatement;
 import com.ss.corp.map.trans.v2.entity.JobConfig;
 import com.ss.corp.map.trans.v2.exception.TransformationException;
 import com.ss.corp.map.trans.v2.model.BatchStarted;

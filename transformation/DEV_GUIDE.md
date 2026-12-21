@@ -46,9 +46,10 @@ Package `com.ss.corp.map.trans.v2`:
 |---|---|---|
 | `controller` | REST endpoints (`/run`, `/dry-run`, `/sql`, `/logic`, `/runs`). | Rarely |
 | `service` | Reads config (`ConfigService`), starts runs (`JobService`), writes audit/error rows (`AuditService`), explains a job in English (`LogicService`). | Rarely |
-| `engine` | Turns config into SQL (`SqlPartsBuilder`, `SqlExpressions`, `JobSql`) and runs the steps (`JobRunner`). | Only to add a **new generic feature** |
+| `engine` | Runs the steps of a job (`JobRunner`). No SQL here. | Rarely |
+| `sql` | **All SQL, and only SQL.** `JobSql` (every job's statements, built from config by `SqlPartsBuilder` and `SqlExpressions`), `AeAttributeSql` (AE attribute handler), `LeParentChildSql` (LE parent/child handler). | To add a **new generic feature**, or a new handler's queries |
 | `entity` / `repository` | JPA classes for the config and audit tables. | Only when a config table gets a new column |
-| `handler` | Extra Java steps for jobs that config can't describe. | Only for a job that really needs one |
+| `handler` | Extra Java steps for jobs that config can't describe. They only call their `sql` class and run the result. | Only for a job that really needs one |
 | `model` | Small records passed around (`JobDefinition`, `RunResult`...). | Rarely |
 
 How one run flows:
@@ -282,10 +283,12 @@ If not:
    - `afterLoad(definition, tranId)` does the work with `NamedParameterJdbcTemplate` (same transaction) and
      returns a `HandlerResult` (a one-line summary plus any error rows).
 2. Annotate it with `@Component`. `JobHandlerRegistry` finds it on its own.
-3. Take every table from `definition` (target, sources, `referenceSource()`), never from a string in Java.
-4. Set `handler_key = 'my_rule'` on the job. Use `load_mode = 'HANDLER'` if the handler writes the target itself.
-5. Keep methods short (20-30 lines), a javadoc on each, comments after the main lines.
-6. Add a line to `TransformationLogicServiceV2` if the handler changes what the job does, so `/logic` stays true.
+3. Put every query in a new class `sql/MyRuleSql.java` (static methods that return the SQL text). The handler
+   only calls those methods and runs the result with `jdbc`.
+4. Take every table from `definition` (target, sources, `referenceSource()`), never from a string in Java.
+5. Set `handler_key = 'my_rule'` on the job. Use `load_mode = 'HANDLER'` if the handler writes the target itself.
+6. Keep methods short (20-30 lines), a javadoc on each, comments after the main lines.
+7. Add a line to `TransformationLogicServiceV2` if the handler changes what the job does, so `/logic` stays true.
 
 ---
 
@@ -373,6 +376,7 @@ Order on your DB: **05, 07, 08 (if not done), 09, 11**.
 - Keep it simple. No feature "for later".
 - Methods of 20 to 30 lines at most, a javadoc on every method, a short comment after the main lines.
 - Config first. A handler only when config can't say it.
+- SQL lives only in the `sql` package. Every other class calls it.
 - No table or schema name in Java or in a query string; take it from config.
 - After any change: `mvn test`, start the app once (Hibernate validates the entities against the tables),
   then dry-run the jobs you touched.

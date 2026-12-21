@@ -1,4 +1,4 @@
-package com.ss.corp.map.trans.v2.engine;
+package com.ss.corp.map.trans.v2.sql;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -20,6 +20,8 @@ public class JobSql {
 
     /** Parameter holding the run id. Every row the load writes is stamped with it. */
     public static final String TRAN_ID_PARAM = "transformationId";
+    /** Transaction-level advisory lock on one job: true when this run got it, false when the job is already running. */
+    public static final String LOCK_SQL = "SELECT pg_try_advisory_xact_lock(hashtext(:lockKey))";
     static final int DUPLICATE_SAMPLE_LIMIT = 20;
     static final int REJECTED_SAMPLE_LIMIT = 1000;
 

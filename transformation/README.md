@@ -13,7 +13,7 @@ TransformationControllerV2        POST /api/v2/transformations/jobs/{jobCode}/ru
   -> TransformationJobServiceV2   opens the audit row, runs the job in the background
      -> TransformationConfigServiceV2   reads job, sources, columns, filters, joins (JPA repositories)
      -> JobRunner                 one transaction: lock, count, check sources, report, load, safety checks, deactivate
-        -> JobSql                 builds each SQL statement from the config (SqlPartsBuilder, SqlExpressions)
+        -> sql.JobSql             builds each SQL statement from the config (all SQL is in package sql)
      -> TransformationAuditServiceV2    closes the audit row, writes transformation_error rows
 ```
 
