@@ -294,6 +294,24 @@ If not:
 
 ## 10. Testing a job
 
+### Unit tests (`mvn test`, about 110 tests, no database needed)
+
+| Test class | What it checks |
+|---|---|
+| `sql/SqlExpressionsTest` | every transform, filter operator, join normalize, match format |
+| `sql/MappingSqlTest`, `sql/JobSqlTest` | the SQL of a mapping (LIST joins, formats, EVIDENCE, latest rows) and of a master |
+| `sql/AeAttributeSqlTest`, `sql/LeParentChildSqlTest` | the handlers' SQL (inactive tags, DIRECT/NAME matching, edges) |
+| `engine/JobRunnerTest` | the 10 steps for SYNC, FULL_RELOAD, UPSERT and HANDLER jobs, every safety check, lock, dry run |
+| `handler/*Test` | the AE attribute and LE parent/child steps, and finding a handler by key |
+| `service/*Test` | job, config, audit and logic services (batch order, skipped jobs, error rows) |
+| `controller/TransformationControllerV2Test` | every endpoint and its HTTP status (400, 409, 422 for errors) |
+
+`TestJobs` (test root) builds sample config rows; copy one of its jobs to test a new one.
+The database and repositories are mocked with Mockito, so the tests check *which* SQL runs and *with what*.
+The `demo/checks/` scripts below check the data on a real database.
+
+### On a database
+
 | Tool | What it tells you |
 |---|---|
 | `GET /jobs/{job}/logic` | The job in plain English, built from its config. The quickest way to spot a wrong config row. |

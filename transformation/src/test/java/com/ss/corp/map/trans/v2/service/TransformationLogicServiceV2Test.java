@@ -56,6 +56,15 @@ class TransformationLogicServiceV2Test {
         assertThat(steps.get(2)).startsWith("3. Skip rows with a blank le_code");
     }
 
+    @Test
+    void mappingJobExplainsListJoinsFormatsAndEvidence() {
+        JobLogic logic = service.describe(com.ss.corp.map.trans.v2.TestJobs.estModelMapping(), List.of("MODEL_MASTER_LOAD"));
+        assertThat(logic.joins().get(1).on().getFirst())
+                .contains("model_owners").contains("FIRST_ONLY").contains("FIRST_LAST").contains("any shared value matches");
+        assertThat(logic.columns()).anyMatch(column -> column.target().equals("evidence")
+                && column.rule().contains("\"count\""));
+    }
+
     /** LEGAL_ENTITY_MASTER_LOAD as seeded in demo/03_sample_config_and_data.sql (shortened to 3 columns). */
     private static JobDefinition legalEntityJob(String loadMode) {
         JobConfig job = new JobConfig();
