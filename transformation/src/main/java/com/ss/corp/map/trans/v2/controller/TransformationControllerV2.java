@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.ss.corp.map.trans.v2.engine.SqlStatement;
+import com.ss.corp.map.trans.v2.sql.SqlStatement;
 import com.ss.corp.map.trans.v2.entity.AuditRecord;
 import com.ss.corp.map.trans.v2.entity.ErrorRecord;
 import com.ss.corp.map.trans.v2.model.BatchStarted;

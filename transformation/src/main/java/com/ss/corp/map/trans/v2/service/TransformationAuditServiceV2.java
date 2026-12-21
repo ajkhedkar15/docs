@@ -43,6 +43,7 @@ public class TransformationAuditServiceV2 {
     /** Creates the RUNNING audit row for a new run and returns its tran_id. */
     @Transactional
     public String start(JobConfig job) {
+        // A new audit row with a new tran_id, status RUNNING
         AuditRecord audit = new AuditRecord();
         audit.setTranId(UUID.randomUUID().toString());
         audit.setTranType("ATTRIBUTE_TRANSFORM_" + job.getEntityType());
@@ -56,6 +57,7 @@ public class TransformationAuditServiceV2 {
 
     /** Marks the run SUCCESS with its counts, then records rejected rows and duplicate keys as error rows. */
     public void success(String tranId, RunResult result) {
+        // Fill the audit row with the run's counts and warnings, and close it as SUCCESS
         AuditRecord audit = get(tranId);
         audit.setStatus("SUCCESS");
         audit.setSuccessCount(result.loaded());
@@ -68,6 +70,8 @@ public class TransformationAuditServiceV2 {
         audit.setSnapshotInfo(toJson(result.snapshots()));
         audit.setDetails(warningsJson(result.warnings()));
         complete(audit);
+        // Save rejected rows, duplicate keys and handler problems as error rows (own transaction);
+        // if that fails the run stays SUCCESS and gets a warning
         List<ErrorRecord> rows = errorRows(tranId, audit.getJobCode(), result);
         if (!saveErrorRows(audit, rows)) {
             result.warnings().add(rows.size() + " error row(s) could not be saved; see the application log");
@@ -78,12 +82,14 @@ public class TransformationAuditServiceV2 {
 
     /** Marks the run FAILED with the reason. Safety-check failures also get an error row. */
     public void failure(String tranId, Exception exception) {
+        // Close the audit row as FAILED with the error message
         AuditRecord audit = get(tranId);
         String reason = exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage();
         audit.setStatus("FAILED");
         audit.setFailedCount(1);
         audit.setDetails(toJson(List.of(Map.of("job_code", audit.getJobCode(), "error", reason))));
         complete(audit);
+        // A safety-check failure (empty feed, too big a drop) also gets an error row
         if (exception instanceof TransformationException te
                 && (te.getType() == TransformationException.Type.FEED_INCOMPLETE
                     || te.getType() == TransformationException.Type.VOLUME_CHANGE)) {

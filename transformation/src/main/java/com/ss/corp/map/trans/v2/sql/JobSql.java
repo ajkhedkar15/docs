@@ -1,4 +1,4 @@
-package com.ss.corp.map.trans.v2.engine;
+package com.ss.corp.map.trans.v2.sql;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -20,6 +20,8 @@ public class JobSql {
 
     /** Parameter holding the run id. Every row the load writes is stamped with it. */
     public static final String TRAN_ID_PARAM = "transformationId";
+    /** Transaction-level advisory lock on one job: true when this run got it, false when the job is already running. */
+    public static final String LOCK_SQL = "SELECT pg_try_advisory_xact_lock(hashtext(:lockKey))";
     static final int DUPLICATE_SAMPLE_LIMIT = 20;
     static final int REJECTED_SAMPLE_LIMIT = 1000;
 
@@ -80,13 +82,17 @@ public class JobSql {
      */
     public SqlStatement load(JobDefinition definition) {
         JobConfig job = definition.job();
+        // Turn the config into SQL pieces: source CTEs, joins, column expressions, keys
         SqlParts parts = SqlPartsBuilder.build(definition);
+        // The key columns (ON CONFLICT) and the data columns (INSERT list and change detection)
         List<String> keys = parts.keyColumns().stream().map(Sql::quote).toList();
         List<String> dataColumns = parts.columns().keySet().stream().map(Sql::quote).toList();
         List<String> insertColumns = insertColumns(job, dataColumns);
         String dataRow = "ROW(" + String.join(", ", dataColumns) + ")";
+        // FULL_RELOAD emptied the target first, so it needs no ON CONFLICT
         boolean upsert = !"FULL_RELOAD".equals(job.getLoadMode());
 
+        // Put the pieces into the load template; src = exactly one row per business key
         String sql = Sql.fill(LOAD_TEMPLATE,
                 "sources", parts.sourceCtes(),
                 "src", firstRowPerKey(parts),

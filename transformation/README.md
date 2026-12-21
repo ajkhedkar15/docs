@@ -1,5 +1,8 @@
 # Transformation V2
 
+**New to this code? Start with [DEV_GUIDE.md](DEV_GUIDE.md)**: how it works, how to add a master, a mapping or an AE
+attribute type, and how to test. Mapping check scripts: `demo/checks/`.
+
 A simpler rewrite of `aur_map_tran_svc`: config-driven jobs from controller to entity, in package
 `com.ss.corp.map.trans.v2`, so it can sit next to the old classes until they are removed.
 
@@ -10,7 +13,7 @@ TransformationControllerV2        POST /api/v2/transformations/jobs/{jobCode}/ru
   -> TransformationJobServiceV2   opens the audit row, runs the job in the background
      -> TransformationConfigServiceV2   reads job, sources, columns, filters, joins (JPA repositories)
      -> JobRunner                 one transaction: lock, count, check sources, report, load, safety checks, deactivate
-        -> JobSql                 builds each SQL statement from the config (SqlPartsBuilder, SqlExpressions)
+        -> sql.JobSql             builds each SQL statement from the config (all SQL is in package sql)
      -> TransformationAuditServiceV2    closes the audit row, writes transformation_error rows
 ```
 

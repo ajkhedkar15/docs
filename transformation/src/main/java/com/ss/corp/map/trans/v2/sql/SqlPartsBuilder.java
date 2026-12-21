@@ -1,4 +1,4 @@
-package com.ss.corp.map.trans.v2.engine;
+package com.ss.corp.map.trans.v2.sql;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -9,9 +9,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-import com.ss.corp.map.trans.v2.engine.SqlExpressions.MatchFormat;
-import com.ss.corp.map.trans.v2.engine.SqlExpressions.Normalize;
-import com.ss.corp.map.trans.v2.engine.SqlExpressions.Transform;
+import com.ss.corp.map.trans.v2.sql.SqlExpressions.MatchFormat;
+import com.ss.corp.map.trans.v2.sql.SqlExpressions.Normalize;
+import com.ss.corp.map.trans.v2.sql.SqlExpressions.Transform;
 import com.ss.corp.map.trans.v2.entity.ColumnConfig;
 import com.ss.corp.map.trans.v2.entity.FilterConfig;
 import com.ss.corp.map.trans.v2.entity.JobConfig;
@@ -47,14 +47,20 @@ final class SqlPartsBuilder {
 
     /** Builds each part in turn and puts them together. */
     private SqlParts build() {
+        // One CTE per source table, with its latest rows and its own filters
         String sourceCtes = sourceCtes();
+        // The FROM clause: the driver joined to every other source, in join_ordinal order
         String relation = joinedRelation();
+        // One SQL expression per target column, from the column config and its transform
         Map<String, String> columns = columnExpressions();
+        // The business key columns and their expressions (ON CONFLICT and "one row per key" use them)
         List<ColumnConfig> keys = definition.keyColumns();
         List<String> keyColumns = keys.stream().map(ColumnConfig::getTargetColumn).toList();
         List<String> keyExprs = keyColumns.stream().map(columns::get).toList();
+        // Which row wins when a key has several: by key, then latest_row_order
         List<String> orderBy = new ArrayList<>(keyExprs);
         orderBy.addAll(latestRowOrder());
+        // All parts together; JobSql puts them into the final statements
         return new SqlParts(sourceCtes, relation, columns, evidenceColumns(), keyColumns, keyExprs, keyNotBlank(keys),
                 driverFilters(), orderBy, params);
     }
