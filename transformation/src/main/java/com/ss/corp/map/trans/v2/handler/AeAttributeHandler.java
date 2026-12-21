@@ -23,6 +23,7 @@ import com.ss.corp.map.trans.v2.model.JobDefinition;
 import com.ss.corp.map.trans.v2.model.RunResult.HandlerError;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 /**
  * AE attributes (handler_key "ae_attribute", job AE_ATTRIBUTE_LOAD, load_mode HANDLER).
@@ -36,7 +37,10 @@ import lombok.RequiredArgsConstructor;
  *       row in its master table: 0 rows = UNMATCHED, 1 = RESOLVED (MASTER_INACTIVE if that row is inactive),
  *       more = AMBIGUOUS. ref_code is the master's business key.</li>
  *   <li><b>Upsert</b> into the target on its natural key (ae_id, ae_internal_id, attr_type, source_attr_id,
- *       metadata type). Only origin M7 rows are touched; version + 1 when something changed.</li>
+ *       metadata type). Only origin M7 rows are touched; version + 1 when something changed.
+ *       A tag whose value is not in its master (UNMATCHED) or is inactive there (MASTER_INACTIVE) is written with
+ *       attr_status = inactive_status_value, so the UI shows it in amber and the user can remove it. When the
+ *       master gets the value later, the next run sets it back to the source status.</li>
  *   <li><b>Inactivate</b> M7 tags no longer in the source (attr_status = inactive_status_value,
  *       removed_from_source_on = now). Fails the run if that is more than max_drop_percent of them.</li>
  *   <li><b>Report</b> UNMATCHED / AMBIGUOUS tags, and tags whose auditable entity does not exist, as error rows.</li>
@@ -44,6 +48,7 @@ import lombok.RequiredArgsConstructor;
  * The job's column config must provide: ae_id, ae_internal_id, attr_type, attr_name, attr_status, source_attr_id,
  * attr_desc, label_names and custom_column_1..5.
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class AeAttributeHandler implements JobHandler {
@@ -139,7 +144,10 @@ public class AeAttributeHandler implements JobHandler {
                 INSERT INTO {target} AS a (ae_id, ae_internal_id, attr_type, attr_name, attr_status, source_attr_id,
                     attr_desc, metadata, ref_code, resolution_status, resolution_comment, match_method, origin,
                     transformation_id, modified_on, modified_by, removed_from_source_on)
-                SELECT ae_id, ae_internal_id, canonical_type, attr_name, attr_status, source_attr_id,
+                SELECT ae_id, ae_internal_id, canonical_type, attr_name,
+                    -- not in the master (or inactive there): the tag is written inactive (amber in the UI)
+                    CASE WHEN resolution_status IN ('UNMATCHED', 'MASTER_INACTIVE') THEN :inactive
+                         ELSE attr_status END, source_attr_id,
                     attr_desc, metadata, ref_code, resolution_status, resolution_comment, match_method, 'M7',
                     :tid, (NOW() AT TIME ZONE 'UTC'), :by, NULL
                 FROM {tags}
@@ -204,17 +212,24 @@ public class AeAttributeHandler implements JobHandler {
     public HandlerResult afterLoad(JobDefinition definition, String tranId) {
         JobConfig job = definition.job();
         requireColumns(definition);                                  // 0. src must have every column BUILD_TAGS reads
-        buildTags(definition);                                       // 1. source rows -> temp table of tags
+        int tags = buildTags(definition);                            // 1. source rows -> temp table of tags
+        log.info("Job {} | AE 1. built {} tags from the source", job.getJobCode(), tags);
         for (Rule rule : rules(definition)) {                        // 2. one rule per mAP attr_type
-            resolve(rule);                                           //    match its tags to the master table
+            int resolved = resolve(rule);                            //    match its tags to the master table
+            log.info("Job {} | AE 2. {} tags of '{}' checked against {}.{} ({})", job.getJobCode(), resolved,
+                    rule.attrType(), rule.masterTable(), rule.masterColumn(), rule.method());
         }
         Map<String, Object> written = upsert(job, tranId);           // 3. insert new, update changed
-        int removed = inactivateRemovedTags(job, tranId);            // 4. tags gone from the source
-        List<HandlerError> problems = problems();                    // 5. UNMATCHED, AMBIGUOUS, unknown AE
         int inserted = count(written, "inserted");
         int updated = count(written, "updated");
         int unchanged = count(written, "tags") - inserted - updated; // written tags that needed no change
-        return new HandlerResult(summary(), problems, inserted, updated, unchanged, removed);
+        log.info("Job {} | AE 3. upsert: inserted={}, updated={}, unchanged={}", job.getJobCode(), inserted, updated, unchanged);
+        int removed = inactivateRemovedTags(job, tranId);            // 4. tags gone from the source
+        log.info("Job {} | AE 4. {} tags no longer in the source set inactive", job.getJobCode(), removed);
+        List<HandlerError> problems = problems();                    // 5. UNMATCHED, AMBIGUOUS, unknown AE
+        String summary = summary(job);
+        log.info("Job {} | AE 5. {} tags to review; {}", job.getJobCode(), problems.size(), summary);
+        return new HandlerResult(summary, problems, inserted, updated, unchanged, removed);
     }
 
     // ---------------------------------------------------------------------------------
@@ -234,8 +249,8 @@ public class AeAttributeHandler implements JobHandler {
         }
     }
 
-    /** Creates the temp table of tags from the engine's source rows. */
-    private void buildTags(JobDefinition definition) {
+    /** Creates the temp table of tags from the engine's source rows. Returns how many tags. */
+    private int buildTags(JobDefinition definition) {
         SqlStatement source = jobSql.sourceRows(definition);         // the engine's filtered source rows
         String sql = Sql.fill(BUILD_TAGS,
                 "tags", TAGS,
@@ -243,7 +258,8 @@ public class AeAttributeHandler implements JobHandler {
                 "aeTable", lookupTable(definition),
                 "typeMapping", Sql.table(Tables.SCHEMA, Tables.AE_ATTRIBUTE_TYPE_MAPPING),
                 "metadataFunction", Sql.table(Tables.SCHEMA, Tables.AE_ATTRIBUTE_METADATA_FUNCTION));
-        jdbc.update(sql, source.params());                           // params = the filter values
+        logSql("AE 1. build tags", sql, source.params());
+        return jdbc.update(sql, source.params());                    // params = the filter values
     }
 
     // ---------------------------------------------------------------------------------
@@ -292,19 +308,24 @@ public class AeAttributeHandler implements JobHandler {
                 (String) jobs.getFirst().get("target_schema"), (String) jobs.getFirst().get("key_column"));
     }
 
-    /** Sets match_method, ref_code, resolution_status and resolution_comment on every tag of the rule's attr_type. */
-    private void resolve(Rule rule) {
+    /**
+     * Sets match_method, ref_code, resolution_status and resolution_comment on every tag of the rule's attr_type.
+     * Returns how many tags it checked.
+     */
+    private int resolve(Rule rule) {
         String sql = Sql.fill(RESOLVE,
                 "tags", TAGS,
                 "masterTable", Sql.table(rule.masterSchema(), rule.masterTable()),
                 "key", Sql.quote(rule.masterKey()),                  // becomes ref_code
                 "value", tagValue(rule),                             // what the tag looks up
                 "match", masterValue(rule) + " = " + tagValue(rule)); // the join condition
-        jdbc.update(sql, new MapSqlParameterSource()
+        MapSqlParameterSource params = new MapSqlParameterSource()
                 .addValue("method", rule.method())
                 .addValue("attrType", rule.attrType())
                 .addValue("master", rule.masterTable())
-                .addValue("masterColumn", rule.masterColumn()));
+                .addValue("masterColumn", rule.masterColumn());
+        logSql("AE 2. resolve " + rule.attrType(), sql, params.getValues());
+        return jdbc.update(sql, params);
     }
 
     /**
@@ -331,7 +352,9 @@ public class AeAttributeHandler implements JobHandler {
     /** Step 3. Returns inserted, updated and tags (all tags that could be written). */
     private Map<String, Object> upsert(JobConfig job, String tranId) {
         String sql = Sql.fill(UPSERT, "tags", TAGS, "target", target(job));
-        return jdbc.queryForMap(sql, Map.of("tid", tranId, "by", MODIFIED_BY));
+        Map<String, Object> params = Map.of("tid", tranId, "by", MODIFIED_BY, "inactive", inactiveStatus(job));
+        logSql("AE 3. upsert", sql, params);
+        return jdbc.queryForMap(sql, params);
     }
 
     /** Step 4. Checks max_drop_percent first, then marks the removed tags inactive. Returns how many. */
@@ -346,7 +369,9 @@ public class AeAttributeHandler implements JobHandler {
         String sql = "UPDATE " + target(job) + " a SET attr_status = :inactive,"
                 + " removed_from_source_on = (NOW() AT TIME ZONE 'UTC'), modified_on = (NOW() AT TIME ZONE 'UTC'),"
                 + " modified_by = :by, transformation_id = :tid, version = a.version + 1 WHERE " + removed;
-        return jdbc.update(sql, Map.of("inactive", inactiveStatus(job), "by", MODIFIED_BY, "tid", tranId));
+        Map<String, Object> params = Map.of("inactive", inactiveStatus(job), "by", MODIFIED_BY, "tid", tranId);
+        logSql("AE 4. inactivate removed tags", sql, params);
+        return jdbc.update(sql, params);
     }
 
     /** Fails the run (everything rolls back) when more than max_drop_percent of the current M7 tags would go. */
@@ -365,22 +390,29 @@ public class AeAttributeHandler implements JobHandler {
     /** Step 5. UNMATCHED / AMBIGUOUS tags and tags of an unknown auditable entity, as error rows. */
     private List<HandlerError> problems() {
         String sql = Sql.fill(PROBLEMS, "tags", TAGS, "limit", String.valueOf(ERROR_LIMIT));
+        logSql("AE 5. tags to review", sql, Map.of());
         return jdbc.query(sql, Map.of(), (row, i) -> new HandlerError(row.getString("error_type"),
                 row.getString("business_key"), row.getString("detail")));
     }
 
-    /** One line for the run's warnings, e.g. "tags=120, RESOLVED=100, UNMATCHED=15, no rule=5, unknown AE=0". */
-    private String summary() {
+    /**
+     * One line for the run's warnings, e.g. "tags=120, RESOLVED=100, UNMATCHED=15, ..., written inactive=17".
+     * written inactive = UNMATCHED + MASTER_INACTIVE tags of a known AE (attr_status set to inactive).
+     */
+    private String summary(JobConfig job) {
         Map<String, Object> c = jdbc.queryForMap("SELECT COUNT(*) AS total,"
                 + " COUNT(*) FILTER (WHERE resolution_status = 'RESOLVED') AS resolved,"
                 + " COUNT(*) FILTER (WHERE resolution_status = 'UNMATCHED') AS unmatched,"
                 + " COUNT(*) FILTER (WHERE resolution_status = 'AMBIGUOUS') AS ambiguous,"
                 + " COUNT(*) FILTER (WHERE resolution_status = 'MASTER_INACTIVE') AS inactive,"
                 + " COUNT(*) FILTER (WHERE match_method IS NULL) AS no_rule,"
-                + " COUNT(*) FILTER (WHERE NOT ae_exists) AS unknown_ae FROM " + TAGS, Map.of());
+                + " COUNT(*) FILTER (WHERE NOT ae_exists) AS unknown_ae,"
+                + " COUNT(*) FILTER (WHERE ae_exists AND resolution_status IN ('UNMATCHED', 'MASTER_INACTIVE'))"
+                + " AS written_inactive FROM " + TAGS, Map.of());
         return "tags=" + c.get("total") + ", RESOLVED=" + c.get("resolved") + ", UNMATCHED=" + c.get("unmatched")
                 + ", AMBIGUOUS=" + c.get("ambiguous") + ", MASTER_INACTIVE=" + c.get("inactive")
-                + ", no rule=" + c.get("no_rule") + ", unknown AE=" + c.get("unknown_ae");
+                + ", no rule=" + c.get("no_rule") + ", unknown AE=" + c.get("unknown_ae")
+                + ", written " + inactiveStatus(job) + "=" + c.get("written_inactive");
     }
 
     // ---------------------------------------------------------------------------------
@@ -402,6 +434,13 @@ public class AeAttributeHandler implements JobHandler {
     private static String inactiveStatus(JobConfig job) {
         String value = job.getInactiveStatusValue();
         return value == null || value.isBlank() ? DEFAULT_INACTIVE_STATUS : value.trim();
+    }
+
+    /** Logs a statement at DEBUG with its parameters, ready to paste into DBeaver. */
+    private static void logSql(String step, String sql, Map<String, ?> params) {
+        if (log.isDebugEnabled()) {
+            log.debug("{} SQL:\n{}\nparameters: {}", step, sql, params);
+        }
     }
 
     /** Reads a count column as int (null = 0). */

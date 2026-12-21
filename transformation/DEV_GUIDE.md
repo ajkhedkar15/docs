@@ -247,7 +247,10 @@ The job has `load_mode = HANDLER`. The engine reads the source with the job's fi
    - `DIRECT`: `source_attr_id` = the master's id column (e.g. Legal Entity: `le_code`)
    - `NAME`: `attr_name` = the master's name column (e.g. Location: `location_name`, Regulations: `reg_name`)
    - `INDIRECT`: a custom column = the master's column (e.g. Applications: `custom_column_1` = `app_code`)
-3. **Upsert** the tags on their natural key.
+3. **Upsert** the tags on their natural key. A tag whose value is **not in its master** (UNMATCHED) or is
+   **inactive there** (MASTER_INACTIVE) is written with `attr_status` = the job's `inactive_status_value`
+   (default `Inactive`), so the UI shows it in amber and the user can remove it. `resolution_comment` says why.
+   If the master gets the value later, the next run sets the status back to the source status.
 4. **Inactivate** tags that are gone (limited by `max_drop_percent`).
 5. **Report** tags that matched nothing (UNMATCHED), more than one row (AMBIGUOUS), or an unknown AE, as error rows.
 
@@ -294,7 +297,8 @@ If not:
 | `GET /jobs/{job}/sql` | The exact SQL. |
 | `POST /jobs/{job}/dry-run` | Runs every step, then rolls back. Returns the counts and warnings. |
 | `GET /runs/{tranId}` and `/runs/{tranId}/errors` | What a real run did, and its error rows. |
-| `logging.level.com.ss.corp.map.trans.v2: DEBUG` | Prints every statement with its parameters, ready for DBeaver. |
+| The application log (INFO) | One line per step of every run: rows before, sources, duplicates, load counts, safety checks, deactivated, and each AE handler step. |
+| `logging.level.com.ss.corp.map.trans.v2: DEBUG` | Also prints every SQL statement with its parameters, ready for DBeaver. |
 | `demo/checks/check_*.sql` | **Independent check of a mapping table** (below). |
 
 ### Mapping check scripts (`demo/checks/`)

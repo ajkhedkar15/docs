@@ -72,22 +72,29 @@ public class JobRunner {
     private RunResult runSteps(JobDefinition definition, String tranId, boolean dryRun) {
         JobConfig job = definition.job();
         lockJob(job);                                                        // 1. one run per job at a time
+        logStep(job, "1. locked; load_mode={}, target={}.{}", job.getLoadMode(), job.getTargetSchema(), job.getTargetTable());
         if ("HANDLER".equals(job.getLoadMode())) {
             return runHandlerJob(definition, tranId, dryRun);                // steps 3, 4, 5, 10 only
         }
         int existing = countActiveRows(job);                                 // 2. baseline for the safety checks
+        logStep(job, "2. target has {} active rows before the run", existing);
         Map<String, String> snapshots = checkSources(definition);            // 3. the driver must have data
         Sample<String> duplicates = findDuplicateKeys(definition);           // 4. report only
         Sample<RejectedRow> rejected = findRejectedRows(definition);         // 5. report only
         boolean fullReload = "FULL_RELOAD".equals(job.getLoadMode());
         if (fullReload) {
-            execute("clear target", jobSql.clearTarget(job));               // 6. FULL_RELOAD only
+            int cleared = execute("clear target", jobSql.clearTarget(job)); // 6. FULL_RELOAD only
+            logStep(job, "6. FULL_RELOAD: deleted {} target rows", cleared);
         }
         Map<String, Object> counts = load(definition, tranId);               // 7. the load itself
+        logStep(job, "7. load: inserted={}, updated={}, unchanged={}, reactivated={}", count(counts, "inserted_count"),
+                count(counts, "updated_count"), count(counts, "unchanged_count"), count(counts, "reactivated_count"));
         int loaded = count(counts, "inserted_count") + count(counts, "updated_count") + count(counts, "unchanged_count");
         checkRowCounts(job, existing, loaded);                               // 8. may throw = roll back
+        logStep(job, "8. safety checks passed: {} rows loaded, {} active before", loaded, existing);
         int deactivated = "SYNC".equals(job.getLoadMode())                   // 9. SYNC only
                 ? execute("deactivate missing rows", jobSql.deactivateMissingRows(job, tranId)) : 0;
+        logStep(job, "9. deactivated {} rows not in this run ({})", deactivated, job.getLoadMode());
 
         RunResult result = new RunResult(existing, count(counts, "inserted_count"), count(counts, "updated_count"),
                 count(counts, "unchanged_count"), count(counts, "reactivated_count"), deactivated,
@@ -108,7 +115,9 @@ public class JobRunner {
         String key = definition.job().getHandlerKey();
         JobHandler handler = handlers.find(key).orElseThrow(() -> TransformationException.config(
                 "Job " + definition.jobCode() + " has load_mode HANDLER but no V2 handler for handler_key " + key));
+        logStep(definition.job(), "10. handler {} starts", key);
         HandlerResult outcome = handler.afterLoad(definition, tranId);      // 10.
+        logStep(definition.job(), "10. handler {}: {}", key, outcome.summary());
         RunResult result = new RunResult(0, outcome.inserted(), outcome.updated(), outcome.unchanged(), 0,
                 outcome.deactivated(), 0, snapshots, duplicates, rejected, new ArrayList<>(), new ArrayList<>(), dryRun);
         result.warnings().add("handler " + key + ": " + outcome.summary());
@@ -156,6 +165,7 @@ public class JobRunner {
             }
             snapshots.put(alias, latest);
         }
+        logStep(definition.job(), "3. sources checked (latest snapshot or mode per alias): {}", snapshots);
         return snapshots;
     }
 
@@ -165,6 +175,7 @@ public class JobRunner {
         logSql("duplicate keys", statement);
         List<Map<String, Object>> rows = jdbc.queryForList(statement.sql(), statement.params());
         if (rows.isEmpty()) {
+            logStep(definition.job(), "4. no duplicate keys");
             return Sample.none();
         }
         List<String> keys = rows.stream().map(row -> String.valueOf(row.get("dup_key"))).toList();
@@ -178,6 +189,7 @@ public class JobRunner {
         logSql("rejected rows", statement);
         List<Map<String, Object>> rows = jdbc.queryForList(statement.sql(), statement.params());
         if (rows.isEmpty()) {
+            logStep(definition.job(), "5. no rows rejected (blank key)");
             return Sample.none();
         }
         List<RejectedRow> rejected = rows.stream()
@@ -234,7 +246,9 @@ public class JobRunner {
             result.warnings().add("handler_key " + key + " has no V2 handler yet; only the SQL load was done");
             return;
         }
+        logStep(definition.job(), "10. handler {} starts", key);
         HandlerResult outcome = handler.afterLoad(definition, tranId);
+        logStep(definition.job(), "10. handler {}: {}", key, outcome.summary());
         result.warnings().add("handler " + key + ": " + outcome.summary());
         result.handlerErrors().addAll(outcome.errors());
     }
@@ -247,6 +261,13 @@ public class JobRunner {
     private int execute(String step, SqlStatement statement) {
         logSql(step, statement);
         return jdbc.update(statement.sql(), statement.params());
+    }
+
+    /** One INFO line per step, e.g. "Job EST_LE_MAPPING | 7. load: inserted=3, ...". SQL is at DEBUG (logSql). */
+    private static void logStep(JobConfig job, String message, Object... args) {
+        if (log.isInfoEnabled()) {
+            log.info("Job " + job.getJobCode() + " | " + message, args);
+        }
     }
 
     /** Logs a statement at DEBUG with its parameters, ready to paste into DBeaver. */
