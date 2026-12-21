@@ -87,6 +87,14 @@ class TransformationJobServiceV2Test {
     }
 
     @Test
+    void batchRefusesAJobCodeAsJobType() {
+        assertThatThrownBy(() -> service.startBatch("EST_LE_MAPPING")).isInstanceOf(TransformationException.class)
+                .hasMessageContaining("jobType must be MASTER, MAPPING or ALL")
+                .hasMessageContaining("/jobs/EST_LE_MAPPING/run");
+        verifyNoInteractions(runner);
+    }
+
+    @Test
     void dependencyOutsideTheBatchMustHaveSucceededLastTime() {
         when(config.findRunnableJobs("MAPPING")).thenReturn(List.of(mapping.job()));
         when(config.sortByDependencies(any())).thenReturn(List.of(mapping.job()));

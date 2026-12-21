@@ -65,6 +65,25 @@ POST /api/v2/transformations/jobs/{jobCode}/run
    -> TransformationAuditServiceV2   closes the audit row, saves error rows
 ```
 
+### Which endpoint do I use?
+
+All paths start with `/api/v2/transformations`. Swagger UI (`/swagger-ui.html`) shows the same descriptions.
+
+| I want to... | Call | Example |
+|---|---|---|
+| Run **one** job | `POST /jobs/{jobCode}/run` | `POST /jobs/APPLICATION_MASTER_LOAD/run` |
+| Run **all masters**, **all mappings** or **everything** | `POST /run?jobType=MASTER` / `MAPPING` / `ALL` | `POST /run?jobType=MAPPING` |
+| Test one job without saving | `POST /jobs/{jobCode}/dry-run` | `POST /jobs/EST_LE_MAPPING/dry-run` |
+| See a job's SQL | `GET /jobs/{jobCode}/sql` | `GET /jobs/EST_LE_MAPPING/sql` |
+| Read a job's logic in English | `GET /jobs/{jobCode}/logic` | `GET /jobs/EST_LE_MAPPING/logic` |
+| See a job's last 20 runs | `GET /jobs/{jobCode}/runs` | `GET /jobs/EST_LE_MAPPING/runs` |
+| Check one run's status | `GET /runs/{tranId}` | the `tranId` a run returned |
+| See one run's error rows | `GET /runs/{tranId}/errors` | |
+
+Common mistakes:
+- `jobType` is a **group**, not a job code. `/run?jobType=EST_LE_MAPPING` returns 400. Use `/jobs/EST_LE_MAPPING/run`.
+- `/runs/...` is GET only. It reads a run; it never starts one.
+
 ---
 
 ## 4. The config tables (schema `aur_transformation`)
@@ -164,6 +183,10 @@ A mapping job writes **pairs**, e.g. `(business_function_id, model_id)`, plus an
 All five are **config only**. Two generic features make that possible.
 
 ### 7.1 LIST joins: "one value or a list, it doesn't matter"
+Use LIST **only when a column really holds lists or names**. It calls `match_keys` on every row, which is
+slow on big tables (about 14x slower than a plain join in our test). When both sides hold one id each,
+use `normalize = 'TRIM_UPPER'`: a plain `UPPER(TRIM(a)) = UPPER(TRIM(b))` join.
+
 Set `normalize = 'LIST'` on a join condition. Then:
 
 - Each side is read as a list. `"101"`, `"101, 102"` and `"101; 102"` all work.

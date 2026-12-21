@@ -206,9 +206,16 @@ public final class AeAttributeSql {
 
     /** Step 4. How many current M7 tags would be removed, out of how many. */
     public static String countRemoved(String target) {
-        return "SELECT COUNT(*) FILTER (WHERE " + removed() + ") AS removed,"
-                + " COUNT(*) FILTER (WHERE a.origin = 'M7' AND a.removed_from_source_on IS NULL) AS current"
-                + " FROM " + target + " a";
+        // Two scalar sub-queries: Postgres turns the NOT EXISTS into a fast anti-join.
+        // (Inside COUNT(*) FILTER it ran once per row and hung on large tables.)
+        return "SELECT (SELECT COUNT(*) FROM " + target + " a WHERE " + removed() + ") AS removed,"
+                + " (SELECT COUNT(*) FROM " + target + " a"
+                + " WHERE a.origin = 'M7' AND a.removed_from_source_on IS NULL) AS current";
+    }
+
+    /** Step 1b. Refreshes planner stats on the temp table, so steps 2-4 pick good plans. */
+    public static String analyzeTags() {
+        return "ANALYZE " + TAGS;
     }
 
     /** Step 4. Marks the removed tags inactive (never deleted). */
