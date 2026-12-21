@@ -1,5 +1,8 @@
 # Transformation V2
 
+**New to this code? Start with [DEV_GUIDE.md](DEV_GUIDE.md)**: how it works, how to add a master, a mapping or an AE
+attribute type, and how to test. Mapping check scripts: `demo/checks/`.
+
 A simpler rewrite of `aur_map_tran_svc`: config-driven jobs from controller to entity, in package
 `com.ss.corp.map.trans.v2`, so it can sit next to the old classes until they are removed.
 
