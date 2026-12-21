@@ -33,6 +33,8 @@ public class TransformationJobServiceV2 {
     private final JobRunner runner;
     private final JobSql jobSql;
     private final ExecutorService executor;
+    /** The values /run?jobType= accepts. */
+    private static final Set<String> JOB_TYPES = Set.of("MASTER", "MAPPING", "ALL");
 
     public TransformationJobServiceV2(TransformationConfigServiceV2 config, TransformationAuditServiceV2 audit,
             JobRunner runner, JobSql jobSql, @Qualifier("transformationV2Executor") ExecutorService executor) {
@@ -59,8 +61,13 @@ public class TransformationJobServiceV2 {
      * A job whose dependency failed in this batch is skipped (and audited as FAILED).
      */
     public BatchStarted startBatch(String jobType) {
+        // Only a job type is allowed here; a job code goes to POST /jobs/{jobCode}/run
+        if (!JOB_TYPES.contains(jobType.trim().toUpperCase())) {
+            throw TransformationException.config("jobType must be MASTER, MAPPING or ALL, not " + jobType
+                    + ". To run one job use POST /api/v2/transformations/jobs/" + jobType.trim() + "/run");
+        }
         // Every enabled job of the type, sorted so each job comes after the jobs it depends on
-        List<JobConfig> ordered = config.sortByDependencies(config.findRunnableJobs(jobType));
+        List<JobConfig> ordered = config.sortByDependencies(config.findRunnableJobs(jobType.trim()));
         // Run them one by one in the background
         executor.submit(() -> runBatch(ordered));
         return new BatchStarted(jobType.toUpperCase(), ordered.stream().map(JobConfig::getJobCode).toList());
