@@ -53,9 +53,12 @@ public class TransformationConfigServiceV2 {
     /** Everything configured for one job: job row, sources, columns, filters, joins and join conditions. */
     @Transactional(readOnly = true)
     public JobDefinition loadDefinition(String jobCode) {
+        // The job row (fails if the job does not exist)
         JobConfig job = getJob(jobCode);
+        // Its joins in join_ordinal order, and their ids to read the join conditions
         List<JoinConfig> jobJoins = joins.findByJobCodeOrderByJoinOrdinal(jobCode);
         List<Long> joinIds = jobJoins.stream().map(JoinConfig::getId).toList();
+        // Everything in one object: the engine builds all SQL from it
         return new JobDefinition(
                 job,
                 sources.findByJobCodeAndEnabledTrueOrderById(jobCode),
@@ -91,12 +94,14 @@ public class TransformationConfigServiceV2 {
      */
     @Transactional(readOnly = true)
     public List<JobConfig> sortByDependencies(List<JobConfig> jobList) {
+        // Jobs still to place, MASTER jobs first
         Map<String, JobConfig> pending = new LinkedHashMap<>();
         jobList.stream()
                 .sorted((a, b) -> ("MASTER".equals(a.getJobType()) ? 0 : 1) - ("MASTER".equals(b.getJobType()) ? 0 : 1))
                 .forEach(job -> pending.put(job.getJobCode(), job));
         List<JobConfig> ordered = new ArrayList<>();
         Set<String> placed = new LinkedHashSet<>();
+        // Each round, place the first job whose dependencies are all placed (or not in this list)
         while (!pending.isEmpty()) {
             JobConfig next = pending.values().stream()
                     .filter(job -> dependenciesOf(job.getJobCode()).stream()

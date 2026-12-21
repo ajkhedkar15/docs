@@ -47,14 +47,20 @@ final class SqlPartsBuilder {
 
     /** Builds each part in turn and puts them together. */
     private SqlParts build() {
+        // One CTE per source table, with its latest rows and its own filters
         String sourceCtes = sourceCtes();
+        // The FROM clause: the driver joined to every other source, in join_ordinal order
         String relation = joinedRelation();
+        // One SQL expression per target column, from the column config and its transform
         Map<String, String> columns = columnExpressions();
+        // The business key columns and their expressions (ON CONFLICT and "one row per key" use them)
         List<ColumnConfig> keys = definition.keyColumns();
         List<String> keyColumns = keys.stream().map(ColumnConfig::getTargetColumn).toList();
         List<String> keyExprs = keyColumns.stream().map(columns::get).toList();
+        // Which row wins when a key has several: by key, then latest_row_order
         List<String> orderBy = new ArrayList<>(keyExprs);
         orderBy.addAll(latestRowOrder());
+        // All parts together; JobSql puts them into the final statements
         return new SqlParts(sourceCtes, relation, columns, evidenceColumns(), keyColumns, keyExprs, keyNotBlank(keys),
                 driverFilters(), orderBy, params);
     }

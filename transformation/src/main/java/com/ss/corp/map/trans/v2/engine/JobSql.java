@@ -80,13 +80,17 @@ public class JobSql {
      */
     public SqlStatement load(JobDefinition definition) {
         JobConfig job = definition.job();
+        // Turn the config into SQL pieces: source CTEs, joins, column expressions, keys
         SqlParts parts = SqlPartsBuilder.build(definition);
+        // The key columns (ON CONFLICT) and the data columns (INSERT list and change detection)
         List<String> keys = parts.keyColumns().stream().map(Sql::quote).toList();
         List<String> dataColumns = parts.columns().keySet().stream().map(Sql::quote).toList();
         List<String> insertColumns = insertColumns(job, dataColumns);
         String dataRow = "ROW(" + String.join(", ", dataColumns) + ")";
+        // FULL_RELOAD emptied the target first, so it needs no ON CONFLICT
         boolean upsert = !"FULL_RELOAD".equals(job.getLoadMode());
 
+        // Put the pieces into the load template; src = exactly one row per business key
         String sql = Sql.fill(LOAD_TEMPLATE,
                 "sources", parts.sourceCtes(),
                 "src", firstRowPerKey(parts),

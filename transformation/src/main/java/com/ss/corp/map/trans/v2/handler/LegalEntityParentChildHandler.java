@@ -70,8 +70,11 @@ public class LegalEntityParentChildHandler implements JobHandler {
     @Override
     public HandlerResult afterLoad(JobDefinition definition, String tranId) {
         String edges = edgeTable(definition.job());
+        // Start clean: the edges are rebuilt from the source on every run
         jdbc.update("DELETE FROM " + edges, Map.of());
+        // Write one edge per parent/child pair from the latest Archer snapshot, resolved against the LE master
         int inserted = jdbc.update(insertEdgesSql(definition), Map.of("tid", tranId));
+        // Children not found in the LE master become UNMATCHED error rows
         List<HandlerError> unmatched = unmatchedChildren(edges);
         return new HandlerResult("edges=" + inserted + ", unresolvedChildren=" + unmatched.size(), unmatched);
     }

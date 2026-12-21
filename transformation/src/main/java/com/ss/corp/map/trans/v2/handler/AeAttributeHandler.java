@@ -211,22 +211,29 @@ public class AeAttributeHandler implements JobHandler {
     @Override
     public HandlerResult afterLoad(JobDefinition definition, String tranId) {
         JobConfig job = definition.job();
-        requireColumns(definition);                                  // 0. src must have every column BUILD_TAGS reads
-        int tags = buildTags(definition);                            // 1. source rows -> temp table of tags
+        // 0. Stop with a clear message if a column the handler reads has no column config row
+        requireColumns(definition);
+        // 1. Copy the source rows into a temp table of tags, with the mAP attr_type and the metadata JSON
+        int tags = buildTags(definition);
         log.info("Job {} | AE 1. built {} tags from the source", job.getJobCode(), tags);
-        for (Rule rule : rules(definition)) {                        // 2. one rule per mAP attr_type
-            int resolved = resolve(rule);                            //    match its tags to the master table
+        // 2. For each attribute type rule, look every tag up in its master table (RESOLVED, UNMATCHED, ...)
+        for (Rule rule : rules(definition)) {
+            int resolved = resolve(rule);
             log.info("Job {} | AE 2. {} tags of '{}' checked against {}.{} ({})", job.getJobCode(), resolved,
                     rule.attrType(), rule.masterTable(), rule.masterColumn(), rule.method());
         }
-        Map<String, Object> written = upsert(job, tranId);           // 3. insert new, update changed
+        // 3. Insert new tags and update changed ones; tags not in the master are written inactive
+        Map<String, Object> written = upsert(job, tranId);
         int inserted = count(written, "inserted");
         int updated = count(written, "updated");
-        int unchanged = count(written, "tags") - inserted - updated; // written tags that needed no change
+        // Tags written but with nothing changed
+        int unchanged = count(written, "tags") - inserted - updated;
         log.info("Job {} | AE 3. upsert: inserted={}, updated={}, unchanged={}", job.getJobCode(), inserted, updated, unchanged);
-        int removed = inactivateRemovedTags(job, tranId);            // 4. tags gone from the source
+        // 4. Tags that are no longer in the source: set inactive (never deleted)
+        int removed = inactivateRemovedTags(job, tranId);
         log.info("Job {} | AE 4. {} tags no longer in the source set inactive", job.getJobCode(), removed);
-        List<HandlerError> problems = problems();                    // 5. UNMATCHED, AMBIGUOUS, unknown AE
+        // 5. UNMATCHED, AMBIGUOUS and unknown-AE tags become error rows for someone to review
+        List<HandlerError> problems = problems();
         String summary = summary(job);
         log.info("Job {} | AE 5. {} tags to review; {}", job.getJobCode(), problems.size(), summary);
         return new HandlerResult(summary, problems, inserted, updated, unchanged, removed);

@@ -55,8 +55,10 @@ public class JobRunner {
 
     /** Runs the job. With dryRun=true nothing is kept. */
     public RunResult run(JobDefinition definition, String tranId, boolean dryRun) {
+        // Run every step in one new transaction, so a failure anywhere rolls back the whole run
         return newTransaction.execute(status -> {
             RunResult result = runSteps(definition, tranId, dryRun);
+            // Dry run: keep the counts but throw away every change
             if (dryRun) {
                 status.setRollbackOnly();
             }
@@ -71,36 +73,48 @@ public class JobRunner {
      */
     private RunResult runSteps(JobDefinition definition, String tranId, boolean dryRun) {
         JobConfig job = definition.job();
-        lockJob(job);                                                        // 1. one run per job at a time
+        // 1. Lock the job, so a second run of the same job fails fast instead of running twice
+        lockJob(job);
         logStep(job, "1. locked; load_mode={}, target={}.{}", job.getLoadMode(), job.getTargetSchema(), job.getTargetTable());
+        // HANDLER jobs: the engine only checks the source (steps 3, 4, 5) and the handler writes the target (10)
         if ("HANDLER".equals(job.getLoadMode())) {
-            return runHandlerJob(definition, tranId, dryRun);                // steps 3, 4, 5, 10 only
+            return runHandlerJob(definition, tranId, dryRun);
         }
-        int existing = countActiveRows(job);                                 // 2. baseline for the safety checks
+        // 2. Count the active target rows now; the safety checks in step 8 compare against it
+        int existing = countActiveRows(job);
         logStep(job, "2. target has {} active rows before the run", existing);
-        Map<String, String> snapshots = checkSources(definition);            // 3. the driver must have data
-        Sample<String> duplicates = findDuplicateKeys(definition);           // 4. report only
-        Sample<RejectedRow> rejected = findRejectedRows(definition);         // 5. report only
+        // 3. Make sure the driver source has data (an empty driver stops the run)
+        Map<String, String> snapshots = checkSources(definition);
+        // 4. Find keys with more than one different source row (reported, the first row is loaded)
+        Sample<String> duplicates = findDuplicateKeys(definition);
+        // 5. Find source rows with a blank business key (reported and skipped)
+        Sample<RejectedRow> rejected = findRejectedRows(definition);
+        // 6. FULL_RELOAD only: delete the target rows before loading them again
         boolean fullReload = "FULL_RELOAD".equals(job.getLoadMode());
         if (fullReload) {
-            int cleared = execute("clear target", jobSql.clearTarget(job)); // 6. FULL_RELOAD only
+            int cleared = execute("clear target", jobSql.clearTarget(job));
             logStep(job, "6. FULL_RELOAD: deleted {} target rows", cleared);
         }
-        Map<String, Object> counts = load(definition, tranId);               // 7. the load itself
+        // 7. The load: one INSERT ... SELECT ... ON CONFLICT that also returns its counts
+        Map<String, Object> counts = load(definition, tranId);
         logStep(job, "7. load: inserted={}, updated={}, unchanged={}, reactivated={}", count(counts, "inserted_count"),
                 count(counts, "updated_count"), count(counts, "unchanged_count"), count(counts, "reactivated_count"));
+        // 8. Safety checks: too few rows or too big a drop throws, which rolls the load back
         int loaded = count(counts, "inserted_count") + count(counts, "updated_count") + count(counts, "unchanged_count");
-        checkRowCounts(job, existing, loaded);                               // 8. may throw = roll back
+        checkRowCounts(job, existing, loaded);
         logStep(job, "8. safety checks passed: {} rows loaded, {} active before", loaded, existing);
-        int deactivated = "SYNC".equals(job.getLoadMode())                   // 9. SYNC only
+        // 9. SYNC only: rows this run did not write get is_active = false
+        int deactivated = "SYNC".equals(job.getLoadMode())
                 ? execute("deactivate missing rows", jobSql.deactivateMissingRows(job, tranId)) : 0;
         logStep(job, "9. deactivated {} rows not in this run ({})", deactivated, job.getLoadMode());
 
+        // Collect the counts of all steps for the audit row and the REST answer
         RunResult result = new RunResult(existing, count(counts, "inserted_count"), count(counts, "updated_count"),
                 count(counts, "unchanged_count"), count(counts, "reactivated_count"), deactivated,
                 fullReload ? existing : 0, snapshots, duplicates, rejected, new ArrayList<>(),
                 new ArrayList<>(), dryRun);
-        runHandler(definition, tranId, result);                              // 10. optional extra step
+        // 10. The job's Java handler, if it has one (same transaction)
+        runHandler(definition, tranId, result);
         return result;
     }
 
@@ -109,15 +123,19 @@ public class JobRunner {
      * (step 10). Steps 2 and 6-9 are skipped because the handler owns the target table.
      */
     private RunResult runHandlerJob(JobDefinition definition, String tranId, boolean dryRun) {
-        Map<String, String> snapshots = checkSources(definition);           // 3.
-        Sample<String> duplicates = findDuplicateKeys(definition);          // 4.
-        Sample<RejectedRow> rejected = findRejectedRows(definition);        // 5.
+        // 3, 4, 5. The same source checks as a normal run
+        Map<String, String> snapshots = checkSources(definition);
+        Sample<String> duplicates = findDuplicateKeys(definition);
+        Sample<RejectedRow> rejected = findRejectedRows(definition);
+        // Find the handler for handler_key; a HANDLER job without one is a config error
         String key = definition.job().getHandlerKey();
         JobHandler handler = handlers.find(key).orElseThrow(() -> TransformationException.config(
                 "Job " + definition.jobCode() + " has load_mode HANDLER but no V2 handler for handler_key " + key));
+        // 10. The handler writes the target and returns its counts and the rows to report
         logStep(definition.job(), "10. handler {} starts", key);
-        HandlerResult outcome = handler.afterLoad(definition, tranId);      // 10.
+        HandlerResult outcome = handler.afterLoad(definition, tranId);
         logStep(definition.job(), "10. handler {}: {}", key, outcome.summary());
+        // Turn the handler's counts into the run result (warnings and error rows included)
         RunResult result = new RunResult(0, outcome.inserted(), outcome.updated(), outcome.unchanged(), 0,
                 outcome.deactivated(), 0, snapshots, duplicates, rejected, new ArrayList<>(), new ArrayList<>(), dryRun);
         result.warnings().add("handler " + key + ": " + outcome.summary());
@@ -237,15 +255,18 @@ public class JobRunner {
 
     /** 10. Calls the job's handler, if it has one. A handler_key without a V2 handler is reported, not fatal. */
     private void runHandler(JobDefinition definition, String tranId, RunResult result) {
+        // No handler_key: nothing to do
         String key = definition.job().getHandlerKey();
         if (key == null || key.isBlank()) {
             return;
         }
+        // A handler_key without a V2 handler is only a warning: the SQL load is already done
         JobHandler handler = handlers.find(key).orElse(null);
         if (handler == null) {
             result.warnings().add("handler_key " + key + " has no V2 handler yet; only the SQL load was done");
             return;
         }
+        // Run the handler and add its summary and error rows to the run result
         logStep(definition.job(), "10. handler {} starts", key);
         HandlerResult outcome = handler.afterLoad(definition, tranId);
         logStep(definition.job(), "10. handler {}: {}", key, outcome.summary());
