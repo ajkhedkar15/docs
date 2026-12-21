@@ -49,6 +49,9 @@ import lombok.RequiredArgsConstructor;
 public class AeAttributeHandler implements JobHandler {
 
     static final String KEY = "ae_attribute";
+    /** Target columns BUILD_TAGS reads from src: each needs a transformation_column_config row. */
+    static final List<String> REQUIRED_COLUMNS = List.of("ae_id", "ae_internal_id", "attr_type", "source_attr_id",
+            "label_names", "custom_column_1", "custom_column_2", "custom_column_3", "custom_column_4", "custom_column_5");
     private static final String TAGS = "\"ae_attribute_tags\"";      // temp table, dropped at commit/rollback
     private static final String MODIFIED_BY = "MAP_TRANSFORMATION";
     private static final String DEFAULT_INACTIVE_STATUS = "Inactive";
@@ -200,6 +203,7 @@ public class AeAttributeHandler implements JobHandler {
     @Override
     public HandlerResult afterLoad(JobDefinition definition, String tranId) {
         JobConfig job = definition.job();
+        requireColumns(definition);                                  // 0. src must have every column BUILD_TAGS reads
         buildTags(definition);                                       // 1. source rows -> temp table of tags
         for (Rule rule : rules(definition)) {                        // 2. one rule per mAP attr_type
             resolve(rule);                                           //    match its tags to the master table
@@ -216,6 +220,19 @@ public class AeAttributeHandler implements JobHandler {
     // ---------------------------------------------------------------------------------
     // Step 1: build the tags
     // ---------------------------------------------------------------------------------
+
+    /**
+     * src only has the columns in the job's column config (by target_column), so every column BUILD_TAGS reads
+     * must be configured. Fails with a clear message instead of "column src.label_names does not exist".
+     */
+    private static void requireColumns(JobDefinition definition) {
+        List<String> configured = definition.columns().stream().map(ColumnConfig::getTargetColumn).toList();
+        List<String> missing = REQUIRED_COLUMNS.stream().filter(column -> !configured.contains(column)).toList();
+        if (!missing.isEmpty()) {
+            throw TransformationException.config("Job " + definition.jobCode() + " needs column config rows"
+                    + " (target_column) for: " + String.join(", ", missing));
+        }
+    }
 
     /** Creates the temp table of tags from the engine's source rows. */
     private void buildTags(JobDefinition definition) {
