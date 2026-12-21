@@ -60,7 +60,7 @@ INSERT INTO aur_transformation.ae_attribute_resolution_config
  (7,  'Regulations',             'NAME',     'attr_name',       'regulation_master',   'reg_name'),
  (8,  'Applications',            'INDIRECT', 'custom_column_1', 'application_master',  'app_code'),
  (9,  'Products',                'DIRECT',   'source_attr_id',  'product_master',      'product_id'),
- (10, 'Location',                'DIRECT',   'source_attr_id',  'location_master',     'locationId')
+ (10, 'Location',                'NAME',     'attr_name',       'location_master',     'location_name')  -- no location id yet: match by name
 ON CONFLICT (id) DO NOTHING;
 
 -- 3b. metadata JSON for one tag. Example:
@@ -110,3 +110,8 @@ WHERE NOT EXISTS (SELECT 1 FROM aur_transformation.transformation_column_config
                   WHERE job_code = 'AE_ATTRIBUTE_LOAD' AND target_column = c);
 
 -- 6. Then remove AE_ATTRIBUTE_LOAD from transformation.v2.excluded-jobs in application.yml.
+
+-- 7. Location: no location id yet, so match attr_name to location_master.location_name (by name, ignoring case).
+UPDATE aur_transformation.ae_attribute_resolution_config
+   SET "method" = 'NAME', source_field = 'attr_name', master_column = 'location_name', enabled = true
+ WHERE attr_type = 'Location';
