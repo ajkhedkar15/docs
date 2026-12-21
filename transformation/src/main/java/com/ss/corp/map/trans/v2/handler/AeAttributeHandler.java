@@ -127,7 +127,10 @@ public class AeAttributeHandler implements JobHandler {
         // Copy them into the temp table of tags
         String sql = AeAttributeSql.buildTags(source.sql(), lookupTable(definition));
         logSql("AE 1. build tags", sql, source.params());
-        return jdbc.update(sql, source.params());                    // params = the filter values
+        int tags = jdbc.update(sql, source.params());                // params = the filter values
+        // Give Postgres row stats for the temp table, so the next joins don't run as nested loops
+        jdbc.update(AeAttributeSql.analyzeTags(), Map.of());
+        return tags;
     }
 
     // ---------------------------------------------------------------------------------
