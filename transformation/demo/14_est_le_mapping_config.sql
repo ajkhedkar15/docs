@@ -45,11 +45,12 @@ FROM (VALUES
  ('EST_LE_MAPPING', 2, 'EMP', 'LE',  'INNER')
 ) AS v(job_code, join_ordinal, left_alias, right_alias, join_type);
 
--- 4. transformation_join_condition: one per join (LIST = one value or a comma/semicolon list)
+-- 4. transformation_join_condition: one per join. TRIM_UPPER = plain equality (fast hash join).
+--    Use LIST only if a column really holds 'a, b; c' lists: it calls match_keys per row and is much slower.
 INSERT INTO aur_transformation.transformation_join_condition
  (id, join_id, left_column, right_column, normalize, left_format, right_format, updated_at)
 SELECT (SELECT COALESCE(MAX(id), 0) FROM aur_transformation.transformation_join_condition) + row_number() OVER (),
-       j.id, v.left_column, v.right_column, 'LIST', 'VALUE', 'VALUE', CURRENT_TIMESTAMP
+       j.id, v.left_column, v.right_column, 'TRIM_UPPER', NULL, NULL, CURRENT_TIMESTAMP
 FROM (VALUES
  (1, 'est_service_id',   'service_id'),        -- EST.est_service_id = EMP.service_id
  (2, 'employee_le_code', 'le_code')            -- EMP.employee_le_code = LE.le_code
